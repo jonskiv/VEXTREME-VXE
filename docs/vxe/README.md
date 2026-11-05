@@ -87,7 +87,8 @@ Flash `stm32_kernel.bin` once, copy `HELLO.vxe` to the card, pick it in the menu
 |------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `code/stm32/vxe/`                        | the kernel/payload boundary: the API table, the `.vxe` installer, the payload entry and its linker scripts, the host tests                                                    |
 | `code/stm32/vxt/`, `code/stm32/gamelib/` | the VXT toolkit a game links: input, sound, music, the SmartList draw engine and text, calibration loaders; drawing math, 3D projection, window clipping and backface culling |
-| `code/stm32/game/`, `code/stm32/games/`  | the example games and their one-file registrations: `hello` (a small template), `cal` (the calibration rig), `vxcoop` (a toolkit demonstration)                               |
+| `code/stm32/game/`, `code/stm32/games/`  | the example games and their one-file registrations: `hello` (a small template), `cal` (the calibration rig), `vxcoop` (a toolkit demonstration), `voom` (Sprite_tm's Doom E1M1 wireframe renderer) |
+| `code/stm32/e1l1/`                       | VOOM's level data (see its README for where it comes from)                                                                                                                    |
 | `code/app6809/`                          | the 6809 side: `vxt/` (the engine) and a stub for each example                                                                                                                |
 | `tools/`                                 | the `.vxe` packer, the host tests, a convex-mesh culling tool, the VXE-off proof and the leak check                                                                           |
 
@@ -111,3 +112,8 @@ Tested on a v0.3 board in both layouts. Other board revisions build but have not
 GPLv3, like the firmware it extends. A game linked with the toolkit is distributed under it. A game's own artwork,
 music and names have their own rights, which the licence here does not cover. This repository contains example and
 template games only.
+
+VOOM is Sprite_tm's (Jeroen Domburg's) 2015 Doom-level renderer from his original Vectrex multicart, ported to VXE.
+Its renderer and output code are under the GNU LGPL v3 or later, as he released them (see the headers in
+`code/stm32/game/VOOM.c` and `voom_smart.c`). The level data in `code/stm32/e1l1/` is E1M1 from id Software's *Doom*
+shareware release, included as it was in Sprite_tm's code. It is id Software's and is not covered by the GPL or LGPL.

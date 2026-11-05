@@ -34,6 +34,11 @@ VEXTREME Vectrex Multicart Credits
 
 - [Brett Walach](https://github.com/technobly) - minor hardware updates for Wi-Fi module
 
+# VXE fork
+
+- [Sprite_tm aka Jeroen Domburg](https://github.com/Spritetm) - [VOOM](http://spritesmods.com/?art=veccart&page=5), the Doom-level renderer, ported here as a VXE example
+- id Software - *Doom* (1993); VOOM draws E1M1 from the shareware release
+
 # DEMOS / GAMES / GCE / LED / MUSIC / TOOLS / XMAS
 
 HUGE THANK YOU TO EVERYONE THAT HAS GIVEN PERMISSION TO INCLUDE GAMES ON VEXTREME!!!
