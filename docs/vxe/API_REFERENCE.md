@@ -350,6 +350,19 @@ int vxtSmartHasMoveHuge(void);
 ```
 
 ```c
+void vxtSmartDot(uint8_t count);
+```
+
+SM_dot_d - a dot where the beam stands: lit for 5 x count + 8 cycles, then blanked by the same record. No ramp runs,
+so it needs no scale record and leaves the Timer 1 latch alone. count 3 = 23 cycles, as long as a scale-12
+zero-length vxtSmartDraw(0, 0) stays lit when a recenter follows it; 0 counts as 256. One record instead of
+scale + draw (+ the scale record the next move needs). Only if vxtSmartHasDot().
+
+```c
+int vxtSmartHasDot(void);
+```
+
+```c
 void vxtSmartScaleHi(uint8_t hi);
 ```
 

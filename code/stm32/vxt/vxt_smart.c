@@ -48,10 +48,10 @@ static void sm_rec(uint8_t a, uint8_t b, uint16_t addr)
     if (!sm_have_addrs) return;                   /* fails blank, not wild */
     if (sm_count >= sm_max_records) { sm_overflow = 1; return; }
     sm_count++;
-    vxtImgPut(sm_pos++, a);
-    vxtImgPut(sm_pos++, b);
-    vxtImgPut(sm_pos++, (uint8_t)(addr >> 8));    /* hi first - 6809 order */
-    vxtImgPut(sm_pos++, (uint8_t)(addr & 0xFF));
+    /* A, B, then the routine address big-endian (the 6809's PULU pulls PC high byte first), as one write: this is the
+     * hottest path of a frame, and four separate byte writes cost about a quarter of the STM32's frame time. */
+    vxtImgPut4(sm_pos, (uint32_t)a | ((uint32_t)b << 8) | ((uint32_t)(addr >> 8) << 16) | ((uint32_t)(addr & 0xFF) << 24));
+    sm_pos = (uint16_t)(sm_pos + 4);
 }
 
 /* Changed - hardware bug fix, not a hardening tweak.
@@ -290,6 +290,16 @@ int vxtSmartHasDraw32(void)
 }
 
 void vxtSmartRecenter(void)            { sm_rec(0, 0, sm_addrs.recenter); }
+void vxtSmartDot(uint8_t count)        { sm_rec(0, count, sm_addrs.dot); }
+
+/* Same guard as vxtSmartHasMoveHuge(): an app assembled without SM_dot_d leaves stale parmRam where the address would be,
+ * and a garbage `pulu a,b,pc` target is a crash. A real SM_dot_d sits within a few hundred bytes of SM_startDrawHuge_d. */
+int vxtSmartHasDot(void)
+{
+    int32_t d = (int32_t)sm_addrs.dot - (int32_t)sm_addrs.startDrawHuge;
+    if (d < 0) d = -d;
+    return (sm_addrs.dot != 0) && (sm_addrs.startDrawHuge != 0) && (d < 1024);
+}
 void vxtSmartMove(int8_t y, int8_t x)  { sm_need_scale(); sm_rec((uint8_t)y, (uint8_t)x, sm_addrs.startMove); }
 void vxtSmartDraw(int8_t y, int8_t x)  { sm_need_scale(); sm_rec((uint8_t)y, (uint8_t)x, sm_addrs.startDraw); }
 void vxtSmartCont(int8_t y, int8_t x)  { sm_need_scale(); sm_rec((uint8_t)y, (uint8_t)x, sm_addrs.cont); }
@@ -300,8 +310,6 @@ void vxtSmartCont(int8_t y, int8_t x)  { sm_need_scale(); sm_rec((uint8_t)y, (ui
 void vxtSmartEnd(void)
 {
     if (!sm_have_addrs) return;                   /* fails blank, not wild */
-    vxtImgPut(sm_pos++, 0);
-    vxtImgPut(sm_pos++, 0);
-    vxtImgPut(sm_pos++, (uint8_t)(sm_addrs.end >> 8));
-    vxtImgPut(sm_pos++, (uint8_t)(sm_addrs.end & 0xFF));
+    vxtImgPut4(sm_pos, ((uint32_t)(sm_addrs.end >> 8) << 16) | ((uint32_t)(sm_addrs.end & 0xFF) << 24));
+    sm_pos = (uint16_t)(sm_pos + 4);
 }

@@ -33,6 +33,8 @@
  * only the name and linkage changed.
  */
 
+#include <string.h>
+
 #include "vxt_frame.h"
 
 /* True definitions live in main.c (lines 67 and 82):
@@ -62,6 +64,27 @@ void vxtImgPut(uint16_t pos, uint8_t b)
         /* 64K buffer: mirror into the other 32K bank so the data is
          * visible regardless of PB6 state (bug #2 above). */
         r[pos ^ 0x8000] = (char)b;
+    }
+}
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "vxtImgPut4 packs the record for a little-endian CPU"
+#endif
+
+void vxtImgPut4(uint16_t pos, uint32_t bytes)
+{
+    char *r = romData;
+
+    if ((pos & 0x7FFF) > 0x7FFC) {                /* would run past the end of a 32K bank: one byte at a time */
+        vxtImgPut(pos, (uint8_t)bytes);
+        vxtImgPut((uint16_t)(pos + 1), (uint8_t)(bytes >> 8));
+        vxtImgPut((uint16_t)(pos + 2), (uint8_t)(bytes >> 16));
+        vxtImgPut((uint16_t)(pos + 3), (uint8_t)(bytes >> 24));
+        return;
+    }
+    memcpy(r + pos, &bytes, 4);                   /* one unaligned-safe 32-bit store on the Cortex-M4 */
+    if (r == cartData) {
+        memcpy(r + (pos ^ 0x8000), &bytes, 4);
     }
 }
 
