@@ -42,6 +42,7 @@ static void vxe_smart_addrs_handler(uint8_t id, volatile uint8_t *parm)
     a.startDrawHuge16 = (uint16_t)((parm[22] << 8) | parm[23]);
     a.startDraw32     = (uint16_t)((parm[24] << 8) | parm[25]);
     a.startMoveHuge   = (uint16_t)((parm[26] << 8) | parm[27]);
+    a.dot             = (uint16_t)((parm[28] << 8) | parm[29]);   /* optional; vxtSmartHasDot() rejects stale values */
     vxtSmartSetAddrs(&a);
 }
 

@@ -101,6 +101,9 @@ typedef struct {
                             * wait is a genuine Timer 1 poll, correct at any scale (the dark twin of
                             * startDrawHuge). Used by vxtSmartMoveHuge(). Apps that do not publish it
                             * never call it (guard: vxtSmartHasMoveHuge()). */
+    uint16_t dot;           /* SM_dot_d (optional, published at $7F1C by apps that assemble it with VXT_SM_DOT):
+                            * the beam on where it stands for a counted time, then off. Used by vxtSmartDot();
+                            * guard: vxtSmartHasDot(). */
 } vxtSmartAddrs;
 
 /* Called from the address-publishing RPC handler. */
@@ -190,6 +193,13 @@ void vxtSmartDrawHuge(int32_t physY, int32_t physX, uint8_t scale);
  * first. No-op if the app did not publish startMoveHuge. */
 void vxtSmartMoveHuge(int32_t physY, int32_t physX, uint8_t scale);
 int  vxtSmartHasMoveHuge(void);
+
+/* SM_dot_d - a dot where the beam stands: lit for 5 x count + 8 cycles, then blanked by the same record. No ramp runs,
+ * so it needs no scale record and leaves the Timer 1 latch alone. count 3 = 23 cycles, as long as a scale-12
+ * zero-length vxtSmartDraw(0, 0) stays lit when a recenter follows it; 0 counts as 256. One record instead of
+ * scale + draw (+ the scale record the next move needs). Only if vxtSmartHasDot(). */
+void vxtSmartDot(uint8_t count);
+int  vxtSmartHasDot(void);
 
 void vxtSmartScaleHi(uint8_t hi);
 void vxtSmartDrawHuge16(int32_t physY, int32_t physX, uint16_t scale16);

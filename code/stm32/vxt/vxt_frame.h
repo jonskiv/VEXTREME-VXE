@@ -93,4 +93,9 @@ int vxtFrameOverflowed(void);
  * share this ONE copy of the mirroring rule instead of duplicating it. */
 void vxtImgPut(uint16_t pos, uint8_t b);
 
+/* Four bytes at `pos` in one write, with the same mirroring rule: byte 0 of the
+ * image is the low byte of `bytes` (pos, pos+1, pos+2, pos+3 = bits 0-7, 8-15,
+ * 16-23, 24-31). The SmartList emitter writes each 4-byte record this way. */
+void vxtImgPut4(uint16_t pos, uint32_t bytes);
+
 #endif /* VXT_FRAME_H */

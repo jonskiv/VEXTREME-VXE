@@ -74,6 +74,10 @@ VXT_SM_SCALE    EQU     $0C             ; must match the emitter's scale byte
 VXT_SW_CHECK_1  equ     VXT_BLANK_BEFORE_ZERO
 VXT_SW_CHECK_2  equ     VXT_BLANK_AT_EXPIRY
 VXT_SW_CHECK_3  equ     VXT_MOVEHUGE
+; Two OPTIONAL switches (an app that does not define them gets 0, i.e. the routines as before):
+;   VXT_FAST_INTENSITY     SM_setIntensity writes the five VIA registers itself instead of calling
+;                          the BIOS Intensity_a (39 cycles instead of 72; Vec_Brightness is not updated)
+;   VXT_SM_DOT             assemble SM_dot_d (the app must also publish its address at $7F1C)
 
 ; Malban's ADD_NOPS: pad so Timer 1 has expired before the next change.
 ; `nop (VXT_SM_SCALE-9)/2` is invalid syntax - the 6809's
@@ -110,6 +114,21 @@ SM_setScale
 ; intensity changes - it is the one expensive routine (a BIOS call).
 ;-------------------------------------------------------------------------------
 SM_setIntensity
+        if      VXT_FAST_INTENSITY
+        ; Intensity_a's own writes, in its order and with its spacing (12 cycles from port A to the first
+        ; port B write, where it stores Vec_Brightness): port A = intensity, port B $05 (mux channel 2 = Z,
+        ; sample off), $04 twice (sample), $01 (mux off). U is untouched, so nothing needs saving.
+        stb     <VIA_port_a
+        nop
+        brn     *                       ; 3-cycle no-op (5 in all, the time of Intensity_a's sta $C827)
+        ldd     #$0504
+        sta     <VIA_port_b
+        stb     <VIA_port_b
+        stb     <VIA_port_b
+        ldb     #$01
+        stb     <VIA_port_b
+        pulu    a,b,pc
+        else
         pshs    u                       ; not `pshu u`, which
                                         ; is invalid - PSHU pushes onto the
                                         ; stack pointed to by U, so U cannot
@@ -120,6 +139,7 @@ SM_setIntensity
         jsr     Intensity_a             ; characterized; U carries our list
         puls    u                       ; pointer, so protect it
         pulu    a,b,pc
+        endif
 
 ;-------------------------------------------------------------------------------
 ; SM_recenter - zero the integrators. A, B ignored. Sequence per VOOM.
@@ -522,6 +542,24 @@ SM_continue_d
         clr     <VIA_t1_cnt_hi
         ADD_NOPS
         pulu    a,b,pc
+
+        if      VXT_SM_DOT
+;-------------------------------------------------------------------------------
+; SM_dot_d - B = count. A dot where the beam stands: on for 5 x count + 8 cycles, then off, all in one
+; record. No ramp runs, so no scale record is needed and the Timer 1 latch is left as it was. Count 3 =
+; 23 cycles, the time a scale-12 zero-length SM_startDraw_d stays lit when a recenter follows it; count
+; 0 = 256. Because it blanks itself, a move may follow it directly without lighting the dot longer.
+;-------------------------------------------------------------------------------
+SM_dot_d
+        lda     #$ff
+        sta     <VIA_shift_reg          ; beam on
+        nop
+SM_dot_wait
+        decb
+        bne     SM_dot_wait             ; 5 cycles a count
+        clr     <VIA_shift_reg          ; beam off
+        pulu    a,b,pc
+        endif                           ; VXT_SM_DOT
 
 ;-------------------------------------------------------------------------------
 ; SM_end - stop. The list's last record must point here.

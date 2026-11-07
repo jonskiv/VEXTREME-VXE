@@ -222,11 +222,18 @@ only these:
   Games tested before these switches existed use `0/0/0`, as do the calibration rig and the VX-COOP demo. They showed
   no visible difference either way.
 
+  Two more switches are optional (left undefined they are `0`, the routines as before):
+
+  | Switch | Meaning |
+  |---|---|
+  | `VXT_FAST_INTENSITY` | the intensity record writes the VIA itself instead of calling the BIOS `Intensity_a`: the same writes in the same order and spacing, 39 cycles instead of 72; `Vec_Brightness` is not updated |
+  | `VXT_SM_DOT` | assemble `SM_dot_d`, a dot in one record (beam on for a counted time, then off; no scale record needed). Publish its address at `$7F1C`; the STM32 side uses it only when `vxtSmartHasDot()` |
+
 The 6809 program is this frame loop:
 
 ```
 main:   VXT_RPC_INIT / VXT_SOUND_INIT / VXT_INPUT_INIT
-        ... store the 14 SM_* routine addresses at $7F00.. then
+        ... store the 14 SM_* routine addresses at $7F00.. (15 with SM_dot_d at $7F1C) then
         VXT_RPC #69                 ; address handshake
         VXT_RPC #<INIT_ID>          ; once per 6809 boot (the STM32 resets state
                                     ;  and does all its file I/O here)

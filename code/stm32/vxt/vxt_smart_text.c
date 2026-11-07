@@ -33,6 +33,11 @@ static int8_t  text_space_advance = VXT_TEXT_WIDTH + VXT_TEXT_GAP;   /* the same
 #define VXT_TEXT_VERT  text_rate_v
 
 static const VxtFontGlyph *base_table;    static unsigned base_count;
+/* ASCII -> the base table's glyph (first entry wins, as in the linear search). Rebuilt only when the registered table
+ * changes, so a caller may register the same table before every string at no cost. The table must stay unchanged
+ * while it is registered (it is normally a const array). */
+static const VxtFontGlyph *base_index[128];
+static const VxtFontGlyph *base_index_of;    static unsigned base_index_count;
 static const VxtFontGlyph *overlay_table; static unsigned overlay_count;
 static VxtFontLigatureFn   overlay_ligature;
 static int                 overlay_active;
@@ -41,6 +46,16 @@ void vxtSmartTextSetFontTable(const VxtFontGlyph *table, unsigned count)
 {
     base_table = table;
     base_count = count;
+    if (table != base_index_of || count != base_index_count) {
+        unsigned i;
+        for (i = 0; i < 128; i++) base_index[i] = 0;
+        for (i = count; i-- > 0; ) {
+            const unsigned char c = (unsigned char)table[i].ch;
+            if (c < 128) base_index[c] = &table[i];
+        }
+        base_index_of = table;
+        base_index_count = count;
+    }
 }
 
 void vxtSmartTextRegisterOverlayFont(const VxtFontGlyph *table, unsigned count,
@@ -65,6 +80,25 @@ static uint8_t text_intensity = 40;   /* VXT_INTENSITY_DIM's value - a
 #define MODE_MOVE   0
 #define MODE_DRAW   1
 static int run_mode = MODE_NONE;
+
+/* VXT_TEXT_MERGE_MOVES (optional, default 0). Between two characters the per-glyph path emits up to three blank moves:
+ * back to the cell origin, the advance (carrying the skew compensation) and out to the next character's first stroke.
+ * With the switch on, those moves are summed and sent as one (two when the sum does not fit a byte); travel after the
+ * last stroke of a string is not sent at all. Every lit stroke is emitted exactly as before, so the drawn text is the
+ * same, for about two records less per character. Not used while an overlay font with ligatures is active. Do not mix
+ * merged strings with vxtSmartTextChar() calls of the other mode inside one Begin..End span. */
+#ifndef VXT_TEXT_MERGE_MOVES
+#define VXT_TEXT_MERGE_MOVES 0
+#endif
+#if VXT_TEXT_MERGE_MOVES
+static struct {
+    int32_t cy, cx;        /* this character's cell origin, local rate units from the string origin, compensation included */
+    int32_t iy, ix;        /* the same without the compensation: where the beam really is (see smartAdvanceChar) */
+    int32_t py, px;        /* where the last emitted record left the pen, in the cy/cx frame */
+    int32_t oy, ox;        /* the string origin in physical units, for txt_beam_y/x */
+} mt;
+static void mergedReset(void) { mt.cy = mt.cx = mt.iy = mt.ix = mt.py = mt.px = 0; }
+#endif
 
 /*
  * units (the same space vxtSmartTextBegin()'s origin*VXT_TEXT_POS_SCALE lives
@@ -125,6 +159,7 @@ static const VxtFontGlyph *findGlyph(char c)
         g = findInTable(overlay_table, overlay_count, c);
         if (g) return g;
     }
+    if ((unsigned char)c < 128 && base_index_of == base_table) return base_index[(unsigned char)c];
     return findInTable(base_table, base_count, c);
 }
 
@@ -313,6 +348,10 @@ void vxtSmartTextEnd(void)
     run_mode = MODE_NONE;
 }
 
+#if VXT_TEXT_MERGE_MOVES
+static void applyOrient32(int32_t *dy, int32_t *dx);
+#endif
+
 void vxtSmartTextBegin(int16_t originY, int16_t originX)
 {
     /* Confirmed hardware fix (found via an independent game diagnostic):
@@ -341,6 +380,9 @@ void vxtSmartTextBegin(int16_t originY, int16_t originX)
     txt_beam_x = (int32_t)originX * VXT_TEXT_POS_SCALE;   /* of the move scale */
     pen_x = 0; pen_y = 0;
     run_mode = MODE_NONE;   /* force a fresh start/draw for the first stroke */
+#if VXT_TEXT_MERGE_MOVES
+    mergedReset(); mt.oy = txt_beam_y; mt.ox = txt_beam_x;
+#endif
 }
 
 /*
@@ -374,16 +416,90 @@ void vxtSmartTextBeginHop(int16_t originY, int16_t originX)
     txt_beam_x += rx * VXT_TEXT_POS_SCALE;
     pen_x = 0; pen_y = 0;
     run_mode = MODE_NONE;
+#if VXT_TEXT_MERGE_MOVES
+    mergedReset(); mt.oy = txt_beam_y; mt.ox = txt_beam_x;
+#endif
 }
 
 /* Numbers stay on the base font even when an overlay is active: a digit
  * lookup misses the overlay (an alphabet overlay typically has no '0'-'9'
  * entries) and falls through to the base table via findGlyph(),
  * which is exactly the desired behavior, not a bug being masked. */
+#if VXT_TEXT_MERGE_MOVES
+static void applyOrient32(int32_t *dy, int32_t *dx)
+{
+    const int32_t y = *dy, x = *dx;
+
+    switch (text_orient) {
+    case VXT_TEXT_ORIENT_CW:   *dy = -x; *dx = y;  break;
+    case VXT_TEXT_ORIENT_CCW:  *dy = x;  *dx = -y; break;
+    case VXT_TEXT_ORIENT_180:  *dy = -y; *dx = -x; break;
+    default:                                       break;
+    }
+}
+
+/* One blank move of (dy, dx) local rate units, split evenly when it does not fit a signed byte. */
+static void mergedMove(int32_t dy, int32_t dx)
+{
+    const int32_t ay = dy < 0 ? -dy : dy, ax = dx < 0 ? -dx : dx, m = ay > ax ? ay : ax;
+    int32_t steps, k, py = 0, px = 0;
+
+    if (m == 0) return;
+    steps = (m + 126) / 127;
+    for (k = 1; k <= steps; k++) {
+        const int32_t cy = dy * k / steps, cx = dx * k / steps;
+        int8_t ry = (int8_t)(cy - py), rx = (int8_t)(cx - px);
+        applyOrient(&ry, &rx);
+        if (run_mode == MODE_MOVE) vxtSmartCont(ry, rx);
+        else { vxtSmartMove(ry, rx); run_mode = MODE_MOVE; }
+        py = cy; px = cx;
+    }
+}
+
+static void mergedChar(char c)
+{
+    const VxtFontGlyph *g = findGlyph(c);
+    unsigned i;
+
+    if (g) {
+        for (i = 0; i < g->nstrokes; i++) {
+            const VxtFontStroke *st = &g->strokes[i];
+            int8_t dy = (int8_t)((st->y2 - st->y1) * VXT_TEXT_VERT);
+            int8_t dx = (int8_t)((st->x2 - st->x1) * VXT_TEXT_HORIZ);
+            mergedMove(mt.cy + st->y1 * VXT_TEXT_VERT - mt.py, mt.cx + st->x1 * VXT_TEXT_HORIZ - mt.px);
+            applyOrient(&dy, &dx);
+            if (run_mode == MODE_DRAW) vxtSmartCont(dy, dx);
+            else { vxtSmartIntensity(text_intensity); vxtSmartDraw(dy, dx); run_mode = MODE_DRAW; }
+            mt.py = mt.cy + st->y2 * VXT_TEXT_VERT;
+            mt.px = mt.cx + st->x2 * VXT_TEXT_HORIZ;
+            {   /* the beam, without the compensation (it cancels measured drift; see smartAdvanceChar) */
+                int32_t by = mt.iy + st->y2 * VXT_TEXT_VERT, bx = mt.ix + st->x2 * VXT_TEXT_HORIZ;
+                applyOrient32(&by, &bx);
+                txt_beam_y = mt.oy + by * text_scale;
+                txt_beam_x = mt.ox + bx * text_scale;
+            }
+        }
+    }
+    if (c == ' ' && text_space_advance != text_advance) {
+        mt.cx += text_space_advance * VXT_TEXT_HORIZ;      /* no compensation: nothing was drawn */
+        mt.ix += text_space_advance * VXT_TEXT_HORIZ;
+    } else {
+        mt.cy += text_comp_cross;
+        mt.cx += text_advance * VXT_TEXT_HORIZ + text_comp_along;
+        mt.ix += text_advance * VXT_TEXT_HORIZ;
+    }
+}
+#endif
+
 void vxtSmartTextChar(char c)
 {
     unsigned i;
-    const VxtFontGlyph *g = findGlyph(c);
+    const VxtFontGlyph *g;
+
+#if VXT_TEXT_MERGE_MOVES
+    if (!(overlay_active && overlay_ligature)) { mergedChar(c); return; }
+#endif
+    g = findGlyph(c);
 
     if (g) {
         for (i = 0; i < g->nstrokes; i++) {
@@ -415,6 +531,12 @@ void vxtSmartTextChar(char c)
  * per-character loop, byte-identical to before ligatures existed. */
 void vxtSmartTextStr(const char *s)
 {
+#if VXT_TEXT_MERGE_MOVES
+    if (!(overlay_active && overlay_ligature)) {
+        while (*s) mergedChar(*s++);
+        return;
+    }
+#endif
     while (*s) {
         if (overlay_active && overlay_ligature && s[1]) {
             const VxtFontStroke *as;
