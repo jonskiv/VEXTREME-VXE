@@ -194,11 +194,12 @@ void vxtSmartDrawHuge(int32_t physY, int32_t physX, uint8_t scale);
 void vxtSmartMoveHuge(int32_t physY, int32_t physX, uint8_t scale);
 int  vxtSmartHasMoveHuge(void);
 
-/* SM_dot_d - a dot where the beam stands: lit for 5 x count + 8 cycles, then blanked by the same record. No ramp runs,
- * so it needs no scale record and leaves the Timer 1 latch alone. count 3 = 23 cycles, as long as a scale-12
- * zero-length vxtSmartDraw(0, 0) stays lit when a recenter follows it; 0 counts as 256. One record instead of
- * scale + draw (+ the scale record the next move needs). Only if vxtSmartHasDot(). */
-void vxtSmartDot(uint8_t count);
+/* SM_dot_d - a dot where the beam stands: 5 x settle cycles dark, then lit for 5 x count + 8 cycles, then blanked by
+ * the same record. No ramp runs, so it needs no scale record and leaves the Timer 1 latch alone. count 3 = 23 cycles,
+ * as long as a scale-12 zero-length vxtSmartDraw(0, 0) stays lit when a recenter follows it. settle 6 lights the beam
+ * as late after a scale-32 move as scale + draw did; with 0 it lights while the beam is still settling and draws a
+ * short trail. 0 counts as 256. Only if vxtSmartHasDot(). */
+void vxtSmartDot(uint8_t settle, uint8_t count);
 int  vxtSmartHasDot(void);
 
 void vxtSmartScaleHi(uint8_t hi);

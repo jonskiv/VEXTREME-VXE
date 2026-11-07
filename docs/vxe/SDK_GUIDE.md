@@ -227,7 +227,7 @@ only these:
   | Switch | Meaning |
   |---|---|
   | `VXT_FAST_INTENSITY` | the intensity record writes the VIA itself instead of calling the BIOS `Intensity_a`: the same writes in the same order and spacing, 39 cycles instead of 72; `Vec_Brightness` is not updated |
-  | `VXT_SM_DOT` | assemble `SM_dot_d`, a dot in one record (beam on for a counted time, then off; no scale record needed). Publish its address at `$7F1C`; the STM32 side uses it only when `vxtSmartHasDot()` |
+  | `VXT_SM_DOT` | assemble `SM_dot_d`, a dot in one record (a settle wait, beam on for a counted time, then off; no scale record needed). Publish its address at `$7F1C`; the STM32 side uses it only when `vxtSmartHasDot()` |
 
 The 6809 program is this frame loop:
 

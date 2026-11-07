@@ -545,12 +545,21 @@ SM_continue_d
 
         if      VXT_SM_DOT
 ;-------------------------------------------------------------------------------
-; SM_dot_d - B = count. A dot where the beam stands: on for 5 x count + 8 cycles, then off, all in one
-; record. No ramp runs, so no scale record is needed and the Timer 1 latch is left as it was. Count 3 =
-; 23 cycles, the time a scale-12 zero-length SM_startDraw_d stays lit when a recenter follows it; count
-; 0 = 256. Because it blanks itself, a move may follow it directly without lighting the dot longer.
+; SM_dot_d - A = settle, B = count. A dot where the beam stands: first 5 x settle cycles dark (the beam
+; must not light while the deflection is still settling after the move before it), then on for
+; 5 x count + 8 cycles, then off, all in one record. No ramp runs, so no scale record is needed and the
+; Timer 1 latch is left as it was. Count 3 = 23 cycles, the time a scale-12 zero-length SM_startDraw_d
+; stays lit when a recenter follows it. Settle 6 lights the beam 72 cycles after a scale-32 move's ramp
+; started, as a scale record plus SM_startDraw_d did (settle 0 lights it 3 cycles after that ramp ends,
+; which draws a short trail). Count 0 = 256.
 ;-------------------------------------------------------------------------------
 SM_dot_d
+        tsta
+        beq     SM_dot_on
+SM_dot_settle
+        deca
+        bne     SM_dot_settle           ; 5 cycles a count, beam off
+SM_dot_on
         lda     #$ff
         sta     <VIA_shift_reg          ; beam on
         nop
