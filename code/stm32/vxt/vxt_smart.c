@@ -290,7 +290,7 @@ int vxtSmartHasDraw32(void)
 }
 
 void vxtSmartRecenter(void)            { sm_rec(0, 0, sm_addrs.recenter); }
-void vxtSmartDot(uint8_t count)        { sm_rec(0, count, sm_addrs.dot); }
+void vxtSmartDot(uint8_t settle, uint8_t count) { sm_rec(settle, count, sm_addrs.dot); }
 
 /* Same guard as vxtSmartHasMoveHuge(): an app assembled without SM_dot_d leaves stale parmRam where the address would be,
  * and a garbage `pulu a,b,pc` target is a crash. A real SM_dot_d sits within a few hundred bytes of SM_startDrawHuge_d. */
