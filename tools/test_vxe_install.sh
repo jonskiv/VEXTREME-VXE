@@ -41,6 +41,23 @@ python3 -I "$ROOT/tools/make_vxe.py" pack "$WORK/BIG.vxe" --m6809 "$M6809" --stm
 if [ "$LAYOUT" = uf2 ]; then MINE=uf2; OTHER=dfu; else MINE=dfu; OTHER=uf2; fi
 python3 -I "$ROOT/tools/make_vxe.py" pack "$WORK/ONLYOTHER.vxe" --m6809 "$M6809" --stm-$OTHER "$WORK/big_$OTHER.bin" --name ONLYOTHER > /dev/null
 python3 -I "$ROOT/tools/make_vxe.py" pack "$WORK/ONLYMINE.vxe" --m6809 "$M6809" --stm-$MINE "$WORK/big_$MINE.bin" --name ONLYMINE > /dev/null
+# HUGE: this layout's payload padded to 100,000 bytes past a 256 KB chip's slot (128 KB uf2, 192 KB dfu), so it only
+# fits a 512 KB chip; its other payload is the small padded one.
+python3 -I - "$WORK/u" "$WORK" "$MINE" <<'PY'
+import glob, struct, sys, random
+d, out, lay = sys.argv[1], sys.argv[2], sys.argv[3]
+slot = {"uf2": 0x08020000, "dfu": 0x08010000}[lay]
+random.seed(2)
+p = open(glob.glob(d + "/*STM_" + lay + ".bin")[0], "rb").read()
+# huge: 100,000 B past the 256 KB chip's slot; exact: exactly that slot, so it ends on a sector boundary
+for name, size in (("huge", {"uf2": 128 * 1024, "dfu": 192 * 1024}[lay] + 100000),
+                   ("exact", {"uf2": 128 * 1024, "dfu": 192 * 1024}[lay])):
+    q = bytearray(p + bytes(random.getrandbits(8) for _ in range(size - len(p))))
+    struct.pack_into("<I", q, 8, slot + len(q))
+    open(out + "/" + name + "_" + lay + ".bin", "wb").write(q)
+PY
+python3 -I "$ROOT/tools/make_vxe.py" pack "$WORK/HUGE.vxe" --m6809 "$M6809" --stm-$MINE "$WORK/huge_$MINE.bin" --stm-$OTHER "$WORK/big_$OTHER.bin" --name HUGE > /dev/null
+python3 -I "$ROOT/tools/make_vxe.py" pack "$WORK/EXACT.vxe" --m6809 "$M6809" --stm-$MINE "$WORK/exact_$MINE.bin" --name EXACT > /dev/null
 
 # libopencm3 lives only in the Docker image: stand-in headers for the host.
 mkdir -p "$WORK/inc/libopencm3/cm3"
@@ -49,4 +66,4 @@ printf '#include <stdint.h>\nuint32_t dwt_read_cycle_counter(void);\n' > "$WORK/
 cp "$IMG" "$WORK/card.img"
 cd "$ROOT/code/stm32"
 cc -w -I. -I"$WORK/inc" -DVXE_ENABLED=1 -DVXE_LAYOUT_UF2=$UF2 -DVXE_SPLIT=1 -DVXE_HOST_TEST -o "$WORK/t" vxe/test_vxe_install.c fatfs/ff.c fatfs/option/unicode.c
-"$WORK/t" "$WORK/card.img" "$WORK/BIG.vxe" "$VXE/VXCOOP.vxe" "$VXE/CAL.vxe" "$WORK/ONLYOTHER.vxe" "$WORK/ONLYMINE.vxe"
+"$WORK/t" "$WORK/card.img" "$WORK/BIG.vxe" "$VXE/VXCOOP.vxe" "$VXE/CAL.vxe" "$WORK/ONLYOTHER.vxe" "$WORK/ONLYMINE.vxe" "$WORK/HUGE.vxe" "$WORK/EXACT.vxe"

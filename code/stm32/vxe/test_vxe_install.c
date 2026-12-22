@@ -7,8 +7,10 @@
  * two-sector path is covered; B and C are real games), read through the
  * tree's FatFs from a FAT32 image.
  *
- * Usage: t <fat32 image> <BIG.vxe> <B.vxe> <C.vxe> <ONLYOTHER.vxe> <ONLYMINE.vxe>
- * (BIG, B and C carry a payload for each flash layout; ONLYOTHER / ONLYMINE carry just one.)
+ * Usage: t <fat32 image> <BIG.vxe> <B.vxe> <C.vxe> <ONLYOTHER.vxe> <ONLYMINE.vxe> <HUGE.vxe> <EXACT.vxe>
+ * (BIG, B and C carry a payload for each flash layout; ONLYOTHER / ONLYMINE carry just one. HUGE's payload for
+ * this layout is 100,000 bytes bigger than a 256 KB chip's slot, so it only fits a 512 KB chip; its other payload
+ * is small. EXACT's payload is exactly a 256 KB chip's slot, so it ends on a sector boundary.) The chip's flash size is host_flash_kb: 256 for sections 1-7, as before the 512 KB support.
  * Build: see tools/test_vxe_install.sh.
  */
 #include <stdio.h>
@@ -17,19 +19,27 @@
 #include <stdbool.h>
 
 #ifndef VXE_LAYOUT_UF2
-#error "compile with -DVXE_LAYOUT_UF2=1 (UF2 layout, sector 5 only) or =0 (no-bootloader layout, sectors 4-5)"
+#error "compile with -DVXE_LAYOUT_UF2=1 (UF2 layout, from sector 5) or =0 (no-bootloader layout, from sector 4)"
 #endif
 #if VXE_LAYOUT_UF2
-#define HOST_SLOT_SIZE (128 * 1024)
-#define BIG_ERASES     1          /* one sector holds the whole slot */
+#define HOST_SLOT_SIZE (384 * 1024) /* a 512 KB chip's slot: sectors 5-7 */
+#define BIG_ERASES     1          /* one sector holds the whole 256 KB-chip slot */
+#define HUGE_ERASES    2          /* 128 KB + 100,000 B: sectors 5 and 6 */
 #define OTHER_LAYOUT_ADDR 0x08010000u
+static const int host_sec_num[] = { 5, 6, 7 };
+static const unsigned host_sec_kb[] = { 128, 128, 128 };
 #else
-#define HOST_SLOT_SIZE (192 * 1024)
+#define HOST_SLOT_SIZE (448 * 1024) /* a 512 KB chip's slot: sectors 4-7 */
 #define BIG_ERASES     2          /* a payload over 64 KB needs sectors 4 and 5 */
+#define HUGE_ERASES    3          /* 192 KB + 100,000 B: sectors 4, 5 and 6 */
 #define OTHER_LAYOUT_ADDR 0x08020000u
+static const int host_sec_num[] = { 4, 5, 6, 7 };
+static const unsigned host_sec_kb[] = { 64, 128, 128, 128 };
 #endif
 static unsigned char host_slot[HOST_SLOT_SIZE];
 #define VXE_SLOT_PTR ((const uint8_t *)host_slot)
+static unsigned host_flash_kb = 256;            /* the simulated chip: 256 (F411RC) or 512 (F411RE) */
+#define VXE_FLASH_SIZE_KB host_flash_kb
 
 static const void *started;                     /* last payload header vxeKernelStart() accepted */
 static int starts;
@@ -41,26 +51,31 @@ static void vxe_host_start(const void *h) { started = h; starts++; }
 
 /* ---- simulated internal flash ---- */
 static int erases, words, word_limit = -1, unlocked;
+static unsigned erased_mask;                    /* bit n = sector n erased since the last run() */
 void vxe_host_flash_begin(void) { unlocked = 1; }
 void vxe_host_flash_end(void)   { unlocked = 0; }
 int vxe_host_flash_erase(int sector)
 {
     if (!unlocked) { printf("  !! erase while locked\n"); return 0; }
     erases++;
-#if VXE_LAYOUT_UF2
-    if (sector == 5) memset(host_slot, 0xFF, sizeof(host_slot));
-    else { printf("  !! erase of sector %d - outside the slot (sector 5 only in the UF2 layout)\n", sector); return 0; }
-#else
-    if (sector == 4) memset(host_slot, 0xFF, 64 * 1024);
-    else if (sector == 5) memset(host_slot + 64 * 1024, 0xFF, 128 * 1024);
-    else { printf("  !! erase of sector %d - outside the slot\n", sector); return 0; }
-#endif
-    return 1;
+    {   unsigned i, off = 0;
+        for (i = 0; i < sizeof(host_sec_num) / sizeof(host_sec_num[0]); i++) {
+            if (host_sec_num[i] == sector) {
+                if (sector >= 6 && host_flash_kb < 512) { printf("  !! erase of sector %d - a 256 KB chip has no such sector\n", sector); return 0; }
+                memset(host_slot + off, 0xFF, host_sec_kb[i] * 1024u);
+                erased_mask |= 1u << sector;
+                return 1;
+            }
+            off += host_sec_kb[i] * 1024u;
+        }
+    }
+    printf("  !! erase of sector %d - outside the slot\n", sector);
+    return 0;
 }
 int vxe_host_flash_word(uint32_t addr, uint32_t w)
 {
     uint32_t off = addr - VXE_SLOT_ADDR, old;
-    if (!unlocked || (addr & 3) || off >= sizeof(host_slot)) { printf("  !! bad program at %08x\n", addr); return 0; }
+    if (!unlocked || (addr & 3) || off >= (host_flash_kb >= 512 ? sizeof(host_slot) : VXE_SLOT_SIZE_256)) { printf("  !! bad program at %08x\n", addr); return 0; }
     if (word_limit >= 0 && words >= word_limit) return 0;     /* "power cut": nothing more is written */
     memcpy(&old, host_slot + off, 4);
     old &= w;                                                  /* NOR: bits only go 1 -> 0 */
@@ -145,12 +160,12 @@ static char dest[64 * 1024];
 #define LINE(i)     ((const char *)dest + VXE_MSG_OFS + (i) * VXE_MSG_LEN)
 static int line_is(int i, const char *want)         /* the slot holds `want`, then $80 */
 { size_t n = strlen(want); return memcmp(LINE(i), want, n) == 0 && (unsigned char)LINE(i)[n] == 0x80; }
-static unsigned run(const char *path) { erases = words = 0; starts = 0; started = 0; return vxeKernelLoadBundle(path, dest, sizeof(dest)); }
+static unsigned run(const char *path) { erases = words = 0; erased_mask = 0; starts = 0; started = 0; return vxeKernelLoadBundle(path, dest, sizeof(dest)); }
 
 int main(int argc, char **argv)
 {
     FATFS fs; bundle big, bb, cc; unsigned r; unsigned char saved[sizeof(host_slot)];
-    if (argc < 7) { printf("usage: t <image> <BIG.vxe> <B.vxe> <C.vxe> <ONLYOTHER.vxe> <ONLYMINE.vxe>\n"); return 2; }
+    if (argc < 9) { printf("usage: t <image> <BIG.vxe> <B.vxe> <C.vxe> <ONLYOTHER.vxe> <ONLYMINE.vxe> <HUGE.vxe> <EXACT.vxe>\n"); return 2; }
     img = slurp(argv[1], &img_len);
     if (f_mount(&fs, "", 1) != FR_OK) { printf("mount failed\n"); return 2; }
     big = open_bundle(argv[2]); bb = open_bundle(argv[3]); cc = open_bundle(argv[4]);
@@ -234,6 +249,7 @@ int main(int argc, char **argv)
         CHECK(line_is(2, VXE_LAYOUT_INDEX ? "UF2 KERNEL" : "NON-UF2 KERNEL") && line_is(3, VXE_LAYOUT_INDEX ? "(128 KB PAYLOAD)" : "(192 KB PAYLOAD)"),
               "message names the kernel the game needs");
         CHECK(line_is(4, VXE_LAYOUT_INDEX ? "THIS IS A NON-UF2" : "THIS IS THE UF2") && line_is(7, "THE MENU"), "message says which kernel this is, and how to leave");
+        CHECK(line_is(5, VXE_LAYOUT_INDEX ? "KERNEL (192 KB)" : "KERNEL (128 KB)"), "message gives this kernel's slot on a 256 KB chip");
         CHECK(memcmp(dest, vxe_msgcart, VXE_MSG_OFS) == 0 && memcmp(dest + VXE_MSG_OFS + VXE_MSG_LEN * VXE_MSG_LINES, vxe_msgcart + VXE_MSG_OFS + VXE_MSG_LEN * VXE_MSG_LINES, sizeof(vxe_msgcart) - VXE_MSG_OFS - VXE_MSG_LEN * VXE_MSG_LINES) == 0,
               "everything outside the text slots is the message cartridge as built");
         {   int i; int ok = 1;
@@ -299,6 +315,75 @@ int main(int argc, char **argv)
               "body fully written (%d words) but no valid header -> refused", body);
         CHECK(memcmp(host_slot + 28, big.stm + 28, big.nstm - 28) == 0, "(the body itself was complete)");
     }
+
+    printf("== 8. 256 KB chip: a payload that only fits a 512 KB chip is refused, slot untouched\n");
+    {   bundle hg = open_bundle(argv[7]); unsigned kb = (hg.nstm + 1023u) / 1024u; char want[24];
+        put("/roms/VXE/HUGE.vxe", hg.b, hg.n);
+        run("/roms/VXE/C.vxe");
+        memcpy(saved, host_slot, sizeof(saved));
+        CHECK(hg.nstm > VXE_SLOT_SIZE_256 && hg.nstm <= VXE_SLOT_SIZE_MAX, "(HUGE's payload is %u B: over %u, within %u)", hg.nstm, VXE_SLOT_SIZE_256, VXE_SLOT_SIZE_MAX);
+        r = run("/roms/VXE/HUGE.vxe");
+        CHECK(REFUSED(r) && erases == 0 && words == 0 && memcmp(saved, host_slot, sizeof(saved)) == 0, "refused; slot unchanged (erases %d, words %d)", erases, words);
+        CHECK(starts == 0, "nothing started");
+        sprintf(want, "(%u KB PAYLOAD)", kb);
+        CHECK(line_is(0, "HUGE") && line_is(1, "NEEDS A CART WITH") && line_is(2, "512 KB STM32 FLASH") && line_is(3, "THIS ONE HAS 256 KB") && line_is(4, want),
+              "message says it needs a 512 KB chip, and the payload size (%s)", want);
+        CHECK(line_is(5, VXE_LAYOUT_INDEX ? "OR USE UF2 KERNEL" : "OR NON-UF2 KERNEL"), "the bundle's other payload fits this chip: the message names that kernel");
+    }
+    {   bundle h1 = open_bundle(argv[7]); uint16_t mine = (uint16_t)(1u << VXE_LAYOUT_INDEX);
+        memset(h1.b + OTHER_IMG_AT, 0, 16); memcpy(h1.b + 10, &mine, 2); fix_hdr_crc(h1.b);
+        put("/roms/VXE/HUGE1.vxe", h1.b, h1.n);
+        r = run("/roms/VXE/HUGE1.vxe");
+        CHECK(REFUSED(r) && erases == 0 && line_is(1, "NEEDS A CART WITH") && line_is(5, ""), "with no other payload: refused, no other kernel suggested");
+    }
+
+    printf("== 8b. 256 KB chip: a payload exactly the size of the slot installs, erasing no sector past it\n");
+    {   bundle ex = open_bundle(argv[8]); unsigned want_mask = 0; int i;
+        for (i = 0; i < BIG_ERASES; i++) want_mask |= 1u << host_sec_num[i];
+        put("/roms/VXE/EXACT.vxe", ex.b, ex.n);
+        r = run("/roms/VXE/EXACT.vxe");
+        CHECK(ex.nstm == VXE_SLOT_SIZE_256, "(EXACT's payload is %u B)", ex.nstm);
+        CHECK(r == ex.n6809 && memcmp(host_slot, ex.stm, ex.nstm) == 0 && starts == 1, "installed and started");
+        CHECK(erases == BIG_ERASES && erased_mask == want_mask, "erased only the slot's own sectors (%d erases, mask %#x)", erases, erased_mask);
+    }
+
+    printf("== 9. 512 KB chip: the same payload installs into the bigger slot\n");
+    host_flash_kb = 512;
+    {   bundle hg = open_bundle(argv[7]); unsigned want_mask = 0; int i;
+        for (i = 0; i < HUGE_ERASES; i++) want_mask |= 1u << host_sec_num[i];
+        r = run("/roms/VXE/HUGE.vxe");
+        CHECK(r == hg.n6809 && memcmp(dest, hg.m6809, hg.n6809) == 0, "returns and serves the 6809 image");
+        CHECK(memcmp(host_slot, hg.stm, hg.nstm) == 0, "slot holds the %u B payload byte for byte", hg.nstm);
+        CHECK(erases == HUGE_ERASES && erased_mask == want_mask, "erased exactly the sectors it reaches (%d erases, mask %#x, expected %#x)", erases, erased_mask, want_mask);
+        CHECK(starts == 1 && started == host_slot, "payload started once, from the slot");
+        r = run("/roms/VXE/HUGE.vxe");
+        CHECK(r == hg.n6809 && erases == 0 && words == 0 && starts == 1, "picked again: no erase, no programming, restarted");
+        CHECK(vxeHeaderOk((const VxePayloadHeader *)host_slot), "the boot check accepts it on a 512 KB chip");
+        host_flash_kb = 256;
+        CHECK(!vxeHeaderOk((const VxePayloadHeader *)host_slot), "the boot check refuses it on a 256 KB chip");
+        host_flash_kb = 512;
+    }
+
+    printf("== 10. 512 KB chip: small payloads behave as before\n");
+    r = run("/roms/VXE/C.vxe");
+    CHECK(r == cc.n6809 && memcmp(host_slot, cc.stm, cc.nstm) == 0 && erases == 1, "C installed over HUGE with one erase (%d)", erases);
+    r = run("/roms/VXE/BIG.vxe");
+    CHECK(r == big.n6809 && memcmp(host_slot, big.stm, big.nstm) == 0 && erases == BIG_ERASES, "BIG installed with %d erase(s) (%d)", BIG_ERASES, erases);
+    r = run("/roms/VXE/ONLYOTHER.vxe");
+    CHECK(REFUSED(r) && erases == 0 && line_is(3, VXE_LAYOUT_INDEX ? "(384 KB PAYLOAD)" : "(448 KB PAYLOAD)")
+          && line_is(5, VXE_LAYOUT_INDEX ? "KERNEL (448 KB)" : "KERNEL (384 KB)"), "the layout message gives the 512 KB chip's slot sizes");
+
+    printf("== 11. 512 KB chip: power cut while programming the huge payload's last sector\n");
+    {   bundle hg = open_bundle(argv[7]); int body = 0;
+        for (uint32_t i = 28; i < hg.nstm; i += 4) if (le32(hg.stm + i) != 0xFFFFFFFFu) body++;
+        word_limit = body - 100;
+        r = run("/roms/VXE/HUGE.vxe");
+        word_limit = -1;
+        CHECK(REFUSED(r) && !vxeHeaderOk((const VxePayloadHeader *)host_slot) && starts == 0, "refused, no valid header, nothing started");
+        r = run("/roms/VXE/HUGE.vxe");
+        CHECK(r == hg.n6809 && memcmp(host_slot, hg.stm, hg.nstm) == 0, "next launch reinstalls it cleanly");
+    }
+    host_flash_kb = 256;
 
     printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;

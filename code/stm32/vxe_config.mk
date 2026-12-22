@@ -3,9 +3,9 @@
 # Makefile is upstream's, unchanged.
 #
 #   VXE_LAYOUT  uf2 (default): the UF2 bootloader owns sector 0; the kernel runs from 0x08004000 (up to 112 KB) and is
-#                              built with upstream's own flags (-O3); the payload slot is sector 5, 128 KB.
+#                              built with upstream's own flags (-O3); the payload slot is sector 5, 128 KB (sectors 5-7, 384 KB, on a 512 KB chip).
 #               dfu          : no bootloader (flashed with dfu-util); the kernel owns sectors 0-3 (64 KB) and is built
-#                              -Os; the payload slot is sectors 4-5, 192 KB.
+#                              -Os; the payload slot is sectors 4-5, 192 KB (4-7, 448 KB, on 512 KB).
 #   KERNEL_OPT  extra optimisation flag for the kernel objects only (default follows the layout; set it in
 #               config/profile.mk). The payload is always built -O2.
 

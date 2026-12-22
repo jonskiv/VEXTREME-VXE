@@ -11,8 +11,10 @@ STM32 side it must match can never be separated:
 
 The STM32 payload is position-dependent, so a payload only runs in the layout
 it was linked for. A game that fits both slots ships both images in the same
-file and runs on either kernel; a game that only fits the 192 KB dfu slot
-carries just the dfu image, and a uf2 kernel refuses it with a message.
+file and runs on either kernel; a game built for one layout only carries just
+that image, and the other kernel refuses it with a message. The slots are
+128 KB (uf2) and 192 KB (dfu) on a 256 KB chip, 384 KB and 448 KB on a 512 KB
+chip; a 256 KB chip refuses a payload bigger than its slot, with a message.
 The 6809 image is the same for both.
 
 The VEXTREME kernel (code/stm32/vxe/vxe_install.c) installs the image for its own
@@ -53,10 +55,13 @@ MAGIC = b"VXE1"
 FORMAT_VERSION = 2
 HEADER_SIZE = 128
 # The two flash layouts (code/stm32/vxe/vxe_api.h): where the payload is linked to run, and how big the slot is.
-#   uf2: the UF2 bootloader owns sector 0, the payload owns sector 5 only.
-#   dfu: no bootloader, the payload owns sectors 4-5.
+#   uf2: the UF2 bootloader owns sector 0, the payload owns sector 5 (and 6-7 on a 512 KB chip).
+#   dfu: no bootloader, the payload owns sectors 4-5 (and 6-7 on a 512 KB chip).
 # The order is the order of the header's image[] table and of the `layouts` bits.
-LAYOUTS = {"uf2": (0x08020000, 128 * 1024), "dfu": (0x08010000, 192 * 1024)}
+#   On a 512 KB chip (STM32F411RE) both slots run on into sectors 6-7. The sizes here are those 512 KB maximums; a
+#   256 KB chip's kernel refuses a payload bigger than its own slot (SLOT_256) with a message.
+LAYOUTS = {"uf2": (0x08020000, 384 * 1024), "dfu": (0x08010000, 448 * 1024)}
+SLOT_256 = {"uf2": 128 * 1024, "dfu": 192 * 1024}
 LAYOUT_NAMES = list(LAYOUTS)
 PAYLOAD_MAGIC = 0x50455856          # "VXEP"
 PAYLOAD_HDR_FMT = "<IHHIIIII"       # VxePayloadHeader (28 bytes)
@@ -154,6 +159,10 @@ def pack(args):
           % (args.out, len(body), n6809.decode(), len(m6809),
              "  ".join("%s %d B identity %08x" % (l, len(open(given[l], "rb").read()), idents[l])
                        for l in LAYOUT_NAMES if given[l]), title.decode()))
+    for l in LAYOUT_NAMES:
+        if given[l] and len(open(given[l], "rb").read()) > SLOT_256[l]:
+            print("  note: the %s payload is bigger than a 256 KB chip's %d KB %s slot - it needs a 512 KB chip"
+                  % (l, SLOT_256[l] // 1024, l))
 
 
 def parse(path):
@@ -196,8 +205,9 @@ def info(args):
     for lay in LAYOUT_NAMES:
         if lay in b["stm"]:
             m = b["stm"][lay]
-            print("  %-4s     STM %d bytes  slot %08x  ABI %d  identity %08x"
-                  % (lay, len(m["data"]), m["load"], b["abi"], m["ident"]))
+            print("  %-4s     STM %d bytes  slot %08x  ABI %d  identity %08x%s"
+                  % (lay, len(m["data"]), m["load"], b["abi"], m["ident"],
+                     "  (needs a 512 KB chip)" if len(m["data"]) > SLOT_256[lay] else ""))
     print("  runs on  " + (" and ".join(l + " kernel" for l in LAYOUT_NAMES if l in b["stm"]) or "nothing"))
     print("  check    " + ("OK" if not b["problems"] else "PROBLEMS: " + "; ".join(b["problems"])))
     return 1 if b["problems"] else 0
@@ -220,8 +230,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pack"); p.add_argument("out")
     p.add_argument("--m6809", required=True); p.add_argument("--name")
-    p.add_argument("--stm-uf2", help="payload linked for the uf2 layout (128 KB slot at 0x08020000)")
-    p.add_argument("--stm-dfu", help="payload linked for the dfu layout (192 KB slot at 0x08010000)")
+    p.add_argument("--stm-uf2", help="payload linked for the uf2 layout (slot at 0x08020000: 128 KB, 384 KB on a 512 KB chip)")
+    p.add_argument("--stm-dfu", help="payload linked for the dfu layout (slot at 0x08010000: 192 KB, 448 KB on a 512 KB chip)")
     p.set_defaults(fn=pack)
     p = sub.add_parser("info"); p.add_argument("vxe"); p.set_defaults(fn=info)
     p = sub.add_parser("unpack"); p.add_argument("vxe"); p.add_argument("outdir"); p.set_defaults(fn=unpack)

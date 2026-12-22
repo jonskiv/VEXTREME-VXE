@@ -113,6 +113,12 @@ void vxe_payload_init(const VxeKernelApi *api, VxePayloadHooks *hooks);
  *   dfu  No bootloader (flashed with dfu-util). The kernel owns sectors 0-3 (64 KB, so it must be built
  *        small, -Os) and the payload owns sectors 4-5: VXE_SLOT_ADDR 0x08010000, 192 KB.
  *
+ * A chip with 512 KB of flash (STM32F411RE) has two more 128 KB sectors, 6 and 7, straight after sector 5, and the
+ * slot runs on into them: 384 KB in the uf2 layout (sectors 5-7), 448 KB in the dfu layout (sectors 4-7). The slot
+ * starts at the same address on both chips, so a payload is linked the same way for both; vxeSlotSize() reads the
+ * chip's flash size at run time, and a 256 KB chip refuses a payload that does not fit its smaller slot.
+ * VXE_SLOT_SIZE_MAX is the 512 KB figure, which the payload linker scripts and tools/make_vxe.py allow.
+ *
  * In both, the payload has a fixed RAM window at the top of RAM (VXE_PAYLOAD_RAM). The linker scripts
  * (stm32f411rct6-kernel-<layout>.ld, vxe/vxe_payload_<layout>.ld) and tools/make_vxe.py (--layout) must
  * agree with these numbers. A bundle records the load address of each image it carries and the kernel
@@ -123,17 +129,29 @@ void vxe_payload_init(const VxeKernelApi *api, VxePayloadHooks *hooks);
 #error "the VXE sources are only part of a VXE=1 build (the Makefile passes -DVXE_ENABLED=1); a VXE=0 build is the regular firmware"
 #endif
 #ifndef VXE_LAYOUT_UF2
-#error "define VXE_LAYOUT_UF2 as 1 (UF2 bootloader, 128 KB slot) or 0 (no bootloader, 192 KB slot) - the Makefile does"
+#error "define VXE_LAYOUT_UF2 as 1 (UF2 bootloader, slot from sector 5) or 0 (no bootloader, slot from sector 4) - the Makefile does"
 #endif
+/* Both layouts' slot sizes on both chips (the refusal messages name the other layout's). */
+#define VXE_UF2_SLOT_SIZE_256   (128u * 1024u)  /* sector 5 */
+#define VXE_UF2_SLOT_SIZE_512   (384u * 1024u)  /* sectors 5-7 */
+#define VXE_DFU_SLOT_SIZE_256   (192u * 1024u)  /* sectors 4-5 */
+#define VXE_DFU_SLOT_SIZE_512   (448u * 1024u)  /* sectors 4-7 */
 #if VXE_LAYOUT_UF2
 #define VXE_SLOT_ADDR       0x08020000u
-#define VXE_SLOT_SIZE       (128u * 1024u)
+#define VXE_SLOT_SIZE_256   VXE_UF2_SLOT_SIZE_256
+#define VXE_SLOT_SIZE_MAX   VXE_UF2_SLOT_SIZE_512
 #define VXE_LAYOUT_INDEX    0               /* this kernel's entry in VxeBundleHeader.image[] */
 #else
 #define VXE_SLOT_ADDR       0x08010000u
-#define VXE_SLOT_SIZE       (192u * 1024u)
+#define VXE_SLOT_SIZE_256   VXE_DFU_SLOT_SIZE_256
+#define VXE_SLOT_SIZE_MAX   VXE_DFU_SLOT_SIZE_512
 #define VXE_LAYOUT_INDEX    1
 #endif
+/* The chip's flash size in KB, from its flash size data register (RM0383 section 24.1). A host test defines its own. */
+#ifndef VXE_FLASH_SIZE_KB
+#define VXE_FLASH_SIZE_KB   (*(volatile const uint16_t *)0x1FFF7A22u)
+#endif
+#define VXE_FLASH_IS_512    (VXE_FLASH_SIZE_KB >= 512u)
 #define VXE_PAYLOAD_RAM     0x2001C000u
 #define VXE_PAYLOAD_RAM_SZ  (16u * 1024u)
 #define VXE_PAYLOAD_MAGIC   0x50455856u     /* "VXEP" read as a little-endian word */
@@ -203,6 +221,7 @@ typedef struct {
  * the 6809 image size, or 0 on any failure (nothing is started then). */
 unsigned int vxeKernelLoadBundle(const char *path, char *dest, unsigned int destMax);
 int vxeHeaderOk(const VxePayloadHeader *h);       /* vxe_kernel.c */
+uint32_t vxeSlotSize(void);                       /* vxe_kernel.c: this chip's slot, VXE_SLOT_SIZE_256 or _MAX */
 uint32_t vxeCrc32(uint32_t crc, const void *data, uint32_t len);   /* zlib-compatible */
 
 /* Payload side (vxe_shim.c): binds the stand-ins to the table. */

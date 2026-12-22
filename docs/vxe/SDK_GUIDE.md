@@ -101,33 +101,39 @@ off unless the Makefile turns it on), and the Makefile reads `vxe_config.mk` and
 
 ### Flash layouts and size limits
 
-The F411 has 256 KB of flash in six sectors (16, 16, 16, 16, 64 and 128 KB), and a sector can only be erased whole.
+The STM32F411RC has 256 KB of flash in six sectors (16, 16, 16, 16, 64 and 128 KB), and a sector can only be erased whole.
+The STM32F411RE has 512 KB: the same six sectors and two more of 128 KB (sectors 6 and 7). The kernel reads the chip's
+flash size at start-up and runs the payload slot on into sectors 6-7 when they are there, so the same kernel and the
+same `.vxe` work on both chips.
 There are two layouts, chosen at build time with `VXE_LAYOUT=uf2|dfu` (default `uf2`):
 
 | | `uf2` (default) | `dfu` |
 |---|---|---|
 | Bootloader | VEXTREME 1.0 UF2 bootloader in sector 0 | none; flash with `dfu-util` |
 | Kernel | from `0x08004000`: sectors 1-3 and the start of sector 4 (up to 112 KB), built `-O3` like upstream | sectors 0-3 (64 KB), built `-Os` (about 61 KB) |
-| Payload slot | sector 5: `0x08020000`, 128 KB | sectors 4-5: `0x08010000`, 192 KB |
-| Kernel updates | copy `VEXTREME.uf2` to the VX-BOOT drive; the payload in sector 5 is kept | `dfu-util` |
+| Payload slot | sector 5: `0x08020000`, 128 KB; sectors 5-7, 384 KB, on a 512 KB chip | sectors 4-5: `0x08010000`, 192 KB; sectors 4-7, 448 KB, on a 512 KB chip |
+| Kernel updates | copy `VEXTREME.uf2` to the VX-BOOT drive; the payload is kept | `dfu-util` |
 | Unused flash | the rest of sector 4, which cannot be erased separately from the end of the kernel | none |
 
 | | Limit (`uf2` / `dfu`) |
 |---|---|
-| Payload in flash | 131,072 B / 196,608 B, including the 28-byte header and the initial-data image |
+| Payload in flash | 131,072 B / 196,608 B on a 256 KB chip, 393,216 B / 458,752 B on a 512 KB chip, including the 28-byte header and the initial-data image |
 | Payload RAM (`.data` + `.bss`) | 16,384 B in both |
 | 6809 image | 64 KB served image; a game's own code is a few hundred bytes |
 
 A `.vxe` carries one payload for each layout the game supports, and the kernel installs the one for its own layout.
-A game that fits both slots is one file that runs on either kernel. A game that fits only the 192 KB `dfu` slot
-carries only that payload (`GAME_LAYOUTS := dfu` in its `games/<name>.mk`). A `uf2` kernel refuses it and shows a
-message on the Vectrex screen, for example "MYGAME only loads on the non-UF2 kernel (192 KB payload)".
+A game that fits both slots is one file that runs on either kernel. A game built for one layout only
+(`GAME_LAYOUTS := dfu` in its `games/<name>.mk`) carries only that payload, and the other kernel refuses it with a
+message on the Vectrex screen, for example "MYGAME only loads on the non-UF2 kernel (192 KB payload)". A payload bigger
+than a 256 KB chip's slot only installs on a 512 KB chip; a 256 KB chip refuses it with "NEEDS A CART WITH 512 KB STM32
+FLASH", naming the other kernel when the bundle's other payload would fit. `tools/make_vxe.py` notes such payloads
+when it packs and in `info`.
 
 Choosing a layout:
 
 - Use `uf2` unless you need the space. It is the default, kernel updates are a file copy with no jumper, and installed
-  games survive them. A game must fit 128 KB to run on it.
-- Use `dfu` when a game does not fit 128 KB, or when you want the full 192 KB slot for development. The cost is that
+  games survive them. A game must fit 128 KB to run on it on a 256 KB chip, 384 KB on a 512 KB chip.
+- Use `dfu` when a game does not fit the `uf2` slot, or when you want the bigger slot for development. The cost is that
   every kernel update needs `dfu-util` and the BOOT0 jumper, and the 64 KB kernel is built `-Os`.
 - Build games with `GAME_LAYOUTS` left at both layouts when they fit, so one `.vxe` runs on either kernel. Switching a
   board between layouts needs only a kernel flash; the `.vxe` files on the card stay as they are.
@@ -417,7 +423,8 @@ the registry.
 
 Every target cleans first. Build options are `-D` flags and nothing tracks a change in them, so without a clean a
 changed flag could link old objects. This is also why `vxe-all` builds its games one at a time. The build prints
-each image's size. The payload slot is 128 KB in the `uf2` layout and 192 KB in the `dfu` layout.
+each image's size. The payload slot is 128 KB in the `uf2` layout and 192 KB in the `dfu` layout on a 256 KB chip,
+384 KB and 448 KB on a 512 KB chip.
 
 On the card:
 
@@ -436,7 +443,8 @@ On the card:
 2. Copy `MYGAME.vxe` anywhere under `/roms` (the menu lists `.bin`, `.vec` and `.vxe` files). Eject the card on the
    Mac before playing.
 3. Pick it in the menu. The first time, the LEDs turn magenta while the payload is written: about 1 s for a small
-   game, 2 s near the 192 KB limit. Picking the same game again starts it at once.
+   game, 2 s near the 192 KB limit, longer for a payload that reaches sectors 6-7 on a 512 KB chip. Picking the same
+   game again starts it at once.
 
 Shortcuts for development: `/cart.vxe` at the card root starts that game at power-on (like `/cart.bin`). After a
 6809-only change, copying the new `.vxe` is enough. To flash a payload without the card, use the slot's address

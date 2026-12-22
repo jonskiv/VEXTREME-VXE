@@ -14,8 +14,9 @@ GAME_TITLE    := $(strip $(GAME_TITLE))
 GAME_6809_DIR := $(strip $(GAME_6809_DIR))
 GAME_6809_ASM := $(strip $(GAME_6809_ASM))
 # Which flash layouts the game's payload is built for and packed into its .vxe: both by default, so one file runs on
-# either kernel. A game too big for the 128 KB uf2 slot says `GAME_LAYOUTS := dfu`, and a uf2 kernel then refuses it
-# with a message instead of failing to install it.
+# either kernel. The slots are 128 KB (uf2) and 192 KB (dfu) on a 256 KB chip, 384 KB and 448 KB on a 512 KB chip; a
+# payload bigger than the chip's slot is refused with a message. A game that should never be built for one layout says
+# `GAME_LAYOUTS := dfu` (or uf2).
 GAME_LAYOUTS  := $(strip $(if $(strip $(GAME_LAYOUTS)),$(GAME_LAYOUTS),uf2 dfu))
 $(foreach l,$(GAME_LAYOUTS),$(if $(filter $(l),uf2 dfu),,$(error games/$(VXT_GAME).mk: GAME_LAYOUTS has '$(l)', use uf2 and/or dfu)))
 ifeq ($(strip $(GAME_OBJS)),)
