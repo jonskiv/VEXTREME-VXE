@@ -167,11 +167,16 @@ static VxePayloadHooks vxe_hooks;
 #endif
 
 #if VXE_SPLIT
-/* The payload is a separate image in flash sectors 4-5. Call it only
+/* The payload is a separate image in the flash slot (vxe_api.h). Call it only
  * if its header is believable: an erased slot reads all $FF, a stale or
  * foreign image may have any bytes at all, and jumping into either is a hard
  * fault with the screen dark. Refusing just leaves RPC 64-79 unhandled - the
  * multicart, its menu and every plain ROM keep working. */
+uint32_t vxeSlotSize(void)
+{
+    return VXE_FLASH_IS_512 ? VXE_SLOT_SIZE_MAX : VXE_SLOT_SIZE_256;
+}
+
 int vxeHeaderOk(const VxePayloadHeader *h)
 {
     uint32_t start = h->start & ~1u;                             /* drop the Thumb bit */
@@ -181,7 +186,7 @@ int vxeHeaderOk(const VxePayloadHeader *h)
     if (h->magic != VXE_PAYLOAD_MAGIC) return 0;
     if (h->abi_version < VXE_API_MIN_VERSION || h->abi_version > VXE_API_VERSION) return 0;   /* too old, or built for a newer kernel */
     if (h->header_size != sizeof(VxePayloadHeader)) return 0;
-    if (end <= VXE_SLOT_ADDR + sizeof(VxePayloadHeader) || end > VXE_SLOT_ADDR + VXE_SLOT_SIZE) return 0;
+    if (end <= VXE_SLOT_ADDR + sizeof(VxePayloadHeader) || end > VXE_SLOT_ADDR + vxeSlotSize()) return 0;
     if (start < VXE_SLOT_ADDR + sizeof(VxePayloadHeader) || start >= end) return 0;
     if ((h->start & 1u) == 0) return 0;                                      /* must be a Thumb address */
     if (ram0 < VXE_PAYLOAD_RAM || ram1 < ram0 || ram1 > VXE_PAYLOAD_RAM + VXE_PAYLOAD_RAM_SZ) return 0;

@@ -1,5 +1,5 @@
 /*
- * vxe_payload_dfu.ld - linker script for a VXE PAYLOAD image (the NO-BOOTLOADER layout: sectors 4-5).
+ * vxe_payload_dfu.ld - linker script for a VXE PAYLOAD image (the NO-BOOTLOADER layout: sectors 4-5, and 6-7 on a 512 KB chip).
  * The payload is the game + the VXT
  * toolkit + its own libc/libm, linked to run from flash sectors 4-5 with its
  * variables in a fixed RAM window at the top of RAM. Must agree with
@@ -13,7 +13,7 @@
  */
 MEMORY
 {
-    prom (rx)  : ORIGIN = 0x08010000, LENGTH = 192K
+    prom (rx)  : ORIGIN = 0x08010000, LENGTH = 448K   /* sectors 4-7; a 256 KB chip has only sectors 4-5 (192 KB) and its kernel refuses a bigger payload */
     pram (rwx) : ORIGIN = 0x2001C000, LENGTH = 16K
 }
 

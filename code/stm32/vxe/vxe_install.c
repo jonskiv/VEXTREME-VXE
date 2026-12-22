@@ -8,7 +8,7 @@
  *     a valid payload with the same IDENTITY (crc32 field) and size, skip to 5.
  *  3. Read the whole STM part (the image for this kernel's layout) once and check its CRC and identity BEFORE
  *     touching flash - a damaged bundle never erases a working payload.
- *  4. Stop the running payload, erase flash sector 4 (+5 if needed), program
+ *  4. Stop the running payload, erase the slot's sectors the payload reaches (4-7 or 5-7, see vxe_api.h), program
  *     the body, program the VxePayloadHeader LAST (until then the slot has no
  *     valid magic, so a power cut mid-install just leaves an empty slot that
  *     the kernel refuses at boot), reset the flash caches (both are enabled at
@@ -53,7 +53,20 @@ uint32_t vxeCrc32(uint32_t crc, const void *data, uint32_t len)
  * A refused game used to drop back to the menu with the reason on the debug console only. Now the kernel serves a
  * small message cartridge (vxe_msgcart.h, from code/app6809/VxeMsg/) with the reason written into its eight text
  * lines, and the user presses RESET to get the menu. The installed payload is never touched by a refusal. */
-enum { VXE_E_FILE, VXE_E_ABI, VXE_E_LAYOUT, VXE_E_INSTALL };
+enum { VXE_E_FILE, VXE_E_ABI, VXE_E_LAYOUT, VXE_E_INSTALL, VXE_E_FLASH };
+
+/* "(" + kb + " KB" + tail, e.g. "(384 KB PAYLOAD)": the slot sizes depend on the chip, so the messages are built. */
+static const char *vxeMsgKb(char *buf, unsigned kb, const char *head, const char *tail)
+{
+    char d[6];
+    int n = 0, k = 0;
+    while (*head) buf[n++] = *head++;
+    do { d[k++] = (char)('0' + kb % 10u); kb /= 10u; } while (kb && k < 5);
+    while (k) buf[n++] = d[--k];
+    while (*tail) buf[n++] = *tail++;
+    buf[n] = 0;
+    return buf;
+}
 
 static void vxeMsgPut(char *dest, int slot, const char *s)
 {
@@ -81,11 +94,15 @@ static void vxeMsgName(char *out, const char *path)
     out[n] = 0;
 }
 
-/* `mask` is the bundle's VXE_LAYOUT_BIT_* set (VXE_E_LAYOUT only). Returns the image size, as a bundle load does. */
+/* `mask` is the bundle's VXE_LAYOUT_BIT_* set (VXE_E_LAYOUT), or for VXE_E_FLASH the payload's size in bytes (a
+ * multiple of 4) with bit 0 set when the bundle's image for the other layout would fit this chip.
+ * Returns the image size, as a bundle load does. */
 static unsigned vxeShowError(char *dest, unsigned destMax, int kind, const char *path, unsigned mask)
 {
-    char name[17];
+    char name[17], kb[VXE_MSG_LEN];
     int i;
+    unsigned dfuKb = (VXE_FLASH_IS_512 ? VXE_DFU_SLOT_SIZE_512 : VXE_DFU_SLOT_SIZE_256) / 1024u;
+    unsigned uf2Kb = (VXE_FLASH_IS_512 ? VXE_UF2_SLOT_SIZE_512 : VXE_UF2_SLOT_SIZE_256) / 1024u;
     if (destMax < sizeof(vxe_msgcart)) return 0;
     memcpy(dest, vxe_msgcart, sizeof(vxe_msgcart));
     for (i = 0; i < VXE_MSG_LINES; i++) vxeMsgPut(dest, i, "");   /* every slot ends in $80 */
@@ -95,9 +112,16 @@ static unsigned vxeShowError(char *dest, unsigned destMax, int kind, const char 
     case VXE_E_LAYOUT:
         vxeMsgPut(dest, 1, "ONLY LOADS ON THE");
         vxeMsgPut(dest, 2, (mask & VXE_LAYOUT_BIT_DFU) ? "NON-UF2 KERNEL" : "UF2 KERNEL");
-        vxeMsgPut(dest, 3, (mask & VXE_LAYOUT_BIT_DFU) ? "(192 KB PAYLOAD)" : "(128 KB PAYLOAD)");
+        vxeMsgPut(dest, 3, vxeMsgKb(kb, (mask & VXE_LAYOUT_BIT_DFU) ? dfuKb : uf2Kb, "(", " KB PAYLOAD)"));
         vxeMsgPut(dest, 4, VXE_LAYOUT_INDEX ? "THIS IS A NON-UF2" : "THIS IS THE UF2");
-        vxeMsgPut(dest, 5, VXE_LAYOUT_INDEX ? "KERNEL (192 KB)" : "KERNEL (128 KB)");
+        vxeMsgPut(dest, 5, vxeMsgKb(kb, vxeSlotSize() / 1024u, "KERNEL (", " KB)"));
+        break;
+    case VXE_E_FLASH:
+        vxeMsgPut(dest, 1, "NEEDS A CART WITH");
+        vxeMsgPut(dest, 2, "512 KB STM32 FLASH");
+        vxeMsgPut(dest, 3, vxeMsgKb(kb, (unsigned)VXE_FLASH_SIZE_KB, "THIS ONE HAS ", " KB"));
+        vxeMsgPut(dest, 4, vxeMsgKb(kb, ((mask & ~3u) + 1023u) / 1024u, "(", " KB PAYLOAD)"));
+        if (mask & 1u) vxeMsgPut(dest, 5, VXE_LAYOUT_INDEX ? "OR USE UF2 KERNEL" : "OR NON-UF2 KERNEL");
         break;
     case VXE_E_ABI:
         vxeMsgPut(dest, 1, "BUILT FOR ANOTHER");
@@ -121,14 +145,15 @@ static unsigned vxeShowError(char *dest, unsigned destMax, int kind, const char 
     return (unsigned)sizeof(vxe_msgcart);
 }
 
-/* ---- internal flash: the slot's sectors (see vxe_api.h for the two layouts) ------- */
+/* ---- internal flash: the slot's sectors, in address order (see vxe_api.h for the two layouts) -------
+ * Sectors 6 and 7 exist only on a 512 KB chip; the size check against vxeSlotSize() keeps a 256 KB chip from ever
+ * reaching them. */
 #if VXE_LAYOUT_UF2
-#define VXE_SECTOR_A        5               /* 0x08020000, 128 KB: the whole slot */
-#define VXE_SECTOR_A_SIZE   (128u * 1024u)
+static const uint8_t  vxe_sector_num[] = { 5, 6, 7 };                 /* 0x08020000, 0x08040000, 0x08060000 */
+static const uint32_t vxe_sector_kb[]  = { 128, 128, 128 };
 #else
-#define VXE_SECTOR_A        4
-#define VXE_SECTOR_A_SIZE   (64u * 1024u)   /* 0x08010000 */
-#define VXE_SECTOR_B        5               /* 0x08020000, 128 KB */
+static const uint8_t  vxe_sector_num[] = { 4, 5, 6, 7 };              /* 0x08010000, 0x08020000, ... */
+static const uint32_t vxe_sector_kb[]  = { 64, 128, 128, 128 };
 #endif
 
 #ifdef VXE_HOST_TEST
@@ -143,9 +168,10 @@ void applyLedSettings(bool initial);
 #define vxeFlashErase(s)     vxe_host_flash_erase(s)
 #define vxeFlashWord(a, w)   vxe_host_flash_word((a), (w))
 #define vxeFlashEnd()        vxe_host_flash_end()
+#define vxeBusyLed(on)       ((void)(on))
 #else
 #include <libopencm3/stm32/flash.h>
-#include "../main.h"                /* ledsMagenta(), applyLedSettings() */
+#include "../main.h"                /* ledsMagenta(), applyLedSettings(), doLedOn() */
 
 #define VXE_FLASH_SR_ERRORS (FLASH_SR_OPERR | FLASH_SR_WRPERR | FLASH_SR_PGAERR | FLASH_SR_PGPERR | (1u << 7) /* PGSERR */)
 
@@ -163,6 +189,13 @@ static int vxeFlashWord(uint32_t addr, uint32_t w)
 {
     flash_program_word(addr, w);
     return (FLASH_SR & VXE_FLASH_SR_ERRORS) == 0;
+}
+/* The single LED (D3, on PB0, on every board revision) is held on for the whole erase and program phase, so an install in
+ * progress is visible on a board without the APA102 LEDs too (where it is the only sign); on the others it lights beside
+ * the magenta. Re-set on every chunk, because a card write-back during the copy can switch it off. */
+static void vxeBusyLed(int on)
+{
+    doLedOn(on);
 }
 static void vxeFlashEnd(void)
 {
@@ -209,6 +242,7 @@ static int vxeProgramChunk(const uint8_t *c, uint32_t pos, uint32_t n, void *ctx
 {
     uint32_t i;
     (void)ctx;
+    vxeBusyLed(1);                           /* keep D3 lit through the copy */
     for (i = 0; i < n; i += 4) {
         uint32_t w;
         if (pos + i < sizeof(VxePayloadHeader)) continue;        /* the header goes in LAST */
@@ -242,11 +276,19 @@ static int vxeInstall(FIL *f, const VxeBundleImage *im, const VxePayloadHeader *
     xprintf("VXE: installing payload %08x (%u bytes)...\n", (unsigned)ph->crc32, (unsigned)im->size);
     vxeKernelStop();                         /* the old payload's code is about to vanish */
     ledsMagenta();
+    vxeBusyLed(1);
     vxeFlashBegin();
-    ok = vxeFlashErase(VXE_SECTOR_A);
-#ifdef VXE_SECTOR_B
-    if (ok && im->size > VXE_SECTOR_A_SIZE) ok = vxeFlashErase(VXE_SECTOR_B);
-#endif
+    {   /* only the sectors the payload reaches: im->size <= vxeSlotSize() keeps i inside the table */
+        uint32_t covered = 0;
+        unsigned s = 0;
+        ok = 1;
+        while (ok && covered < im->size && s < sizeof(vxe_sector_num)) {
+            ok = vxeFlashErase(vxe_sector_num[s]);
+            covered += vxe_sector_kb[s] * 1024u;
+            s++;
+        }
+        if (ok && covered < im->size) ok = 0;
+    }
     if (!ok) xprintf("VXE: flash erase error\n");
     if (ok) ok = vxeForChunks(f, im->offset, im->size, buf, bufMax, vxeProgramChunk, 0);
     if (ok) {
@@ -255,6 +297,7 @@ static int vxeInstall(FIL *f, const VxeBundleImage *im, const VxePayloadHeader *
         if (!ok) xprintf("VXE: flash program error in the header\n");
     }
     vxeFlashEnd();
+    vxeBusyLed(0);
     applyLedSettings(false);
     if (!ok) return 0;
 
@@ -305,9 +348,19 @@ unsigned int vxeKernelLoadBundle(const char *path, char *dest, unsigned int dest
     }
     im = &bh.image[VXE_LAYOUT_INDEX];
     if (bh.m6809_size == 0 || bh.m6809_size > destMax || bh.m6809_offset < VXE_BUNDLE_HEADER_SIZE
-        || im->size < sizeof(VxePayloadHeader) || im->size > VXE_SLOT_SIZE || (im->size & 3u)
+        || im->size < sizeof(VxePayloadHeader) || im->size > VXE_SLOT_SIZE_MAX || (im->size & 3u)
         || im->offset < VXE_BUNDLE_HEADER_SIZE || im->load_addr != VXE_SLOT_ADDR) {
         xprintf("VXE: bundle sizes/offsets out of range\n"); goto fail;
+    }
+    if (im->size > vxeSlotSize()) {          /* fits a 512 KB chip's slot, not this chip's */
+        xprintf("VXE: %s needs %u bytes, this chip's slot holds %u (%u KB flash)\n", path,
+                (unsigned)im->size, (unsigned)vxeSlotSize(), (unsigned)VXE_FLASH_SIZE_KB);
+        {   const VxeBundleImage *oth = &bh.image[1 - VXE_LAYOUT_INDEX];
+            uint32_t othMax = VXE_LAYOUT_INDEX ? (VXE_FLASH_IS_512 ? VXE_UF2_SLOT_SIZE_512 : VXE_UF2_SLOT_SIZE_256)
+                                               : (VXE_FLASH_IS_512 ? VXE_DFU_SLOT_SIZE_512 : VXE_DFU_SLOT_SIZE_256);
+            mask = im->size | ((oth->size && oth->size <= othMax) ? 1u : 0u);
+        }
+        err = VXE_E_FLASH; goto fail;
     }
 
     /* 2. the payload's own header, and is it already installed? */

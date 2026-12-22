@@ -1,5 +1,5 @@
 /*
- * vxe_payload_uf2.ld - linker script for a VXE PAYLOAD image (the UF2 layout: sector 5 only).
+ * vxe_payload_uf2.ld - linker script for a VXE PAYLOAD image (the UF2 layout: sector 5, and 6-7 on a 512 KB chip).
  * The payload is the game + the VXT
  * toolkit + its own libc/libm, linked to run from flash sector 5 with its
  * variables in a fixed RAM window at the top of RAM. Must agree with
@@ -13,7 +13,7 @@
  */
 MEMORY
 {
-    prom (rx)  : ORIGIN = 0x08020000, LENGTH = 128K
+    prom (rx)  : ORIGIN = 0x08020000, LENGTH = 384K   /* sectors 5-7; a 256 KB chip has only sector 5 (128 KB) and its kernel refuses a bigger payload */
     pram (rwx) : ORIGIN = 0x2001C000, LENGTH = 16K
 }
 

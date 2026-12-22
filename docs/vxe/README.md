@@ -21,7 +21,7 @@ Plain ROMs, the menu and every other feature of the firmware work as before.
 Put the board in DFU mode first: seat the BOOT0 jumper, then power the board on. `dfu-util -l` should list a
 `0483:df11` device. Run the commands from the repository root. The kernels are in `out/vxe-<layout>/` after a build.
 
-**UF2 layout** (UF2 bootloader plus kernel, 128 KB game slot):
+**UF2 layout** (UF2 bootloader plus kernel, 128 KB game slot, 384 KB on a 512 KB chip):
 
 ```
 # once per board: the bootloader
@@ -33,7 +33,7 @@ dfu-util -a 0 -d 0483:df11 -s 0x08004000:leave -D out/vxe-uf2/stm32_kernel.bin
 With the bootloader in place, later kernel updates need no jumper and no `dfu-util`: copy `out/vxe-uf2/VEXTREME.uf2`
 to the VX-BOOT drive.
 
-**DFU layout** (no bootloader, 192 KB game slot):
+**DFU layout** (no bootloader, 192 KB game slot, 448 KB on a 512 KB chip):
 
 ```
 dfu-util -a 0 -d 0483:df11 -s 0x08000000:leave -D out/vxe-dfu/stm32_kernel.bin
@@ -44,7 +44,7 @@ dfu-util -a 0 -d 0483:df11 -s 0x08000000:leave -D out/vxe-dfu/stm32_kernel.bin
 * To move a board from one layout to the other, put it in DFU mode and flash the other layout's files as above. The DFU
   layout overwrites the bootloader, so going back to the UF2 layout means flashing the bootloader again.
 * A `.vxe` file does not need re-copying when you change layout; the same file runs on either kernel, except a game that
-  is too big for the 128 KB slot, which only runs on the DFU layout.
+  is too big for the slot on that board.
 
 ## VXE as a compile option
 
@@ -56,14 +56,15 @@ repository touches and how it follows upstream.
 
 ## Two flash layouts
 
-The STM32F411 has 256 KB of flash in six sectors, and a sector can only be erased whole. Choose at build time
+The STM32F411RC has 256 KB of flash in six sectors, and a sector can only be erased whole. The STM32F411RE has 512 KB,
+two more 128 KB sectors after those, and the kernel extends the game slot into them when it finds them. Choose at build time
 (`VXE_LAYOUT=uf2|dfu`):
 
 |                     | `uf2` (default)                                                      | `dfu`                            |
 |---------------------|----------------------------------------------------------------------|----------------------------------|
 | Bootloader          | VEXTREME 1.0 UF2 bootloader in sector 0                              | none (flash with `dfu-util`)     |
 | Kernel              | from `0x08004000`, up to 112 KB, built like upstream (`-O3`)         | sectors 0-3 (64 KB), built `-Os` |
-| Game payload        | **128 KB** (sector 5)                                                | **192 KB** (sectors 4-5)         |
+| Game payload        | **128 KB** (sector 5); **384 KB** (sectors 5-7) on a 512 KB chip     | **192 KB** (sectors 4-5); **448 KB** (sectors 4-7) on a 512 KB chip |
 | Updating the kernel | drag `VEXTREME.uf2` onto the VX-BOOT drive; installed games are kept | `dfu-util`                       |
 
 A `.vxe` carries one payload for each layout the game supports, and a kernel installs the one for its own layout. A game
@@ -104,7 +105,9 @@ Flash `stm32_kernel.bin` once, copy `HELLO.vxe` to the card, pick it in the menu
 
 ## Status and limits
 
-Tested on a v0.3 board in both layouts. Other board revisions build but have not been tested. The complete list is at the end of
+Tested on a v0.3 board in both layouts, and in the UF2 layout on a 256 KB (STM32F411RC) and a 512 KB (STM32F411RE) v0.3
+board: a game bigger than 128 KB installs and runs on the 512 KB chip, survives a kernel update, and is refused with a
+message on the 256 KB chip. Other board revisions build but have not been tested. The complete list is at the end of
 [SDK_GUIDE.md](SDK_GUIDE.md).
 
 ## Licence

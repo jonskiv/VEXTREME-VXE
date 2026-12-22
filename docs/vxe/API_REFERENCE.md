@@ -63,6 +63,12 @@ int vxeHeaderOk(const VxePayloadHeader *h);
 vxe_kernel.c
 
 ```c
+uint32_t vxeSlotSize(void);
+```
+
+vxe_kernel.c: this chip's slot, VXE_SLOT_SIZE_256 or _MAX
+
+```c
 uint32_t vxeCrc32(uint32_t crc, const void *data, uint32_t len);
 ```
 
@@ -118,12 +124,19 @@ main.c
 | `#define VXE_API_MIN_VERSION 3` | The oldest payload ABI this kernel still runs: 3 (the VEXTREME 1.0 firmware base).  - v2 was a short-lived development build whose high-score calls took an extra crcvx argument. v3    returns them to the two-argument form, so a v2 payload and a v3 kernel disagree about the ... |
 | `#define VXE_RPC_FIRST 64` | The RPC block doHandleEvent() forwards to the payload (Textbook F.2; the same values as vxt_rpc.h's VXT_RPC_TOOLKIT_FIRST/LAST, restated here so the kernel does not include the toolkit). |
 | `#define VXE_RPC_LAST 79` |  |
+| `#define VXE_UF2_SLOT_SIZE_256 (128u * 1024u)` | Both layouts' slot sizes on both chips (the refusal messages name the other layout's). |
+| `#define VXE_UF2_SLOT_SIZE_512 (384u * 1024u)` |  |
+| `#define VXE_DFU_SLOT_SIZE_256 (192u * 1024u)` |  |
+| `#define VXE_DFU_SLOT_SIZE_512 (448u * 1024u)` |  |
 | `#define VXE_SLOT_ADDR 0x08020000u` |  |
-| `#define VXE_SLOT_SIZE (128u * 1024u)` |  |
+| `#define VXE_SLOT_SIZE_256 VXE_UF2_SLOT_SIZE_256` |  |
+| `#define VXE_SLOT_SIZE_MAX VXE_UF2_SLOT_SIZE_512` |  |
 | `#define VXE_LAYOUT_INDEX 0` |  |
 | `#define VXE_SLOT_ADDR 0x08010000u` |  |
-| `#define VXE_SLOT_SIZE (192u * 1024u)` |  |
+| `#define VXE_SLOT_SIZE_256 VXE_DFU_SLOT_SIZE_256` |  |
+| `#define VXE_SLOT_SIZE_MAX VXE_DFU_SLOT_SIZE_512` |  |
 | `#define VXE_LAYOUT_INDEX 1` |  |
+| `#define VXE_FLASH_IS_512 (VXE_FLASH_SIZE_KB >= 512u)` | The chip's flash size in KB is read from its flash size data register (RM0383 section 24.1). |
 | `#define VXE_PAYLOAD_RAM 0x2001C000u` |  |
 | `#define VXE_PAYLOAD_RAM_SZ (16u * 1024u)` |  |
 | `#define VXE_PAYLOAD_MAGIC 0x50455856u` |  |
