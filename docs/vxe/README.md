@@ -58,7 +58,9 @@ repository touches and how it follows upstream.
 
 The STM32F411RC has 256 KB of flash in six sectors, and a sector can only be erased whole. The STM32F411RE has 512 KB,
 two more 128 KB sectors after those, and the kernel extends the game slot into them when it finds them. Choose at build time
-(`VXE_LAYOUT=uf2|dfu`):
+(`VXE_LAYOUT=uf2|dfu`). Both layouts are VXE software version **1.02.1**: the upstream 1.02 firmware plus VXE
+revision 1 (`VXE_SW_PATCH` in `code/stm32/vxe_config.mk`). The Vectrex title screen shows `SW=V1.02.1`, where the stock
+firmware shows `SW=V1.02`; the version number games read stays 1.02.
 
 |                     | `uf2` (default)                                                      | `dfu`                            |
 |---------------------|----------------------------------------------------------------------|----------------------------------|

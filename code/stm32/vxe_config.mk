@@ -25,6 +25,13 @@ endif
 OBJS += vxe/vxe_kernel.o vxe/vxe_install.o
 LDSCRIPT := stm32f411rct6-kernel-$(VXE_LAYOUT).ld
 CFLAGS += -DVXE_ENABLED=1 -DVXE_LAYOUT_UF2=$(VXE_LAYOUT_UF2) -DVXE_SPLIT=1
+
+# The VXE revision on top of upstream's software version: the title screen shows "SW=V1.02.1" for upstream 1.02 plus
+# revision 1. Display only - sys_opt.sw_ver, which games read at $7FFE, stays upstream's number. One digit (0-9). The menu
+# build (code/menu) reads it from the environment.
+VXE_SW_PATCH = 1
+export VXE_SW_PATCH
+CFLAGS += -DVXE_SW_PATCH=$(VXE_SW_PATCH)
 $(OBJS): CFLAGS += $(KERNEL_OPT)
 
 # The container's make reads these from its environment, so the same choices apply inside docker.
