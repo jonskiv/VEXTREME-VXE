@@ -176,6 +176,9 @@ settings_led_list
   fdb                  sll_mode
   fdb                  sll_luma
   fdb                  sll_color
+  IF                   VXE
+  fdb                  sll_usb_direct
+  ENDIF
   fdb                  sll_back
   fdb                  0
   fdb                  settings_list
@@ -205,6 +208,22 @@ sll_luma
 sll_color
   fcb                  "COLOR", W_LINK
   fdb                  settings_led_color_list
+
+  IF                   VXE
+; USB DIRECT: Y lets the card mount over USB with the cart in a switched-off Vectrex (VXE firmware only)
+sll_usb_direct
+  fcb                  "USB DIRECT", W_SELECT
+  fdb                  #m_usb_direct
+  fdb                  sll_usb_direct_n
+  fdb                  sll_usb_direct_y
+  fdb                  0
+
+sll_usb_direct_n
+  fcb                  "N", $80
+
+sll_usb_direct_y
+  fcb                  "Y", $80
+  ENDIF
 
 sll_back
   fcb                  "BACK", W_LINK

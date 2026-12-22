@@ -657,6 +657,25 @@ void resetIntoBootloader() {
 
 static FATFS FatFs;
 FIL cart_file;
+#if VXE_ENABLED
+// SETTINGS > LED > USB DIRECT, read straight from settings.bin because the /HALT check runs before the settings are
+// loaded. Read-only; the f_mount() before ROM emulation starts the file system afresh, so nothing here carries over.
+static bool vxeUsbDirect(void)
+{
+    FIL f;
+    UINT n = 0;
+    uint8_t v = 0;
+    f_mount(&FatFs, "", 0);
+    if (f_open(&f, "/settings.bin", FA_READ) != FR_OK) {
+        return false;
+    }
+    if (f_lseek(&f, SETTINGS_USB_DIRECT_OFFSET) == FR_OK) {
+        (void) f_read(&f, &v, 1, &n);
+    }
+    f_close(&f);
+    return n == 1 && v == 1;
+}
+#endif
 void doRamDisk() {
     /**
      * Normally address 0,1 is 'g',' ' which is the game 'copyright' and 'space'.
@@ -965,8 +984,17 @@ int main(void) {
     //     }
     // }
 
+#if VXE_ENABLED
+    // USB DIRECT = Y: a cart in a switched-off Vectrex holds /HALT low, which would run the LED display below forever.
+    // With USB power present, skip it and go on to USB disk mode, so the card mounts without pulling the cart.
+    const bool usb_direct = gpio_get(GPIOA, GPIO9) && vxeUsbDirect();
+#endif
     // If /HALT line is LOW, run the fancy display code
-    if (!gpio_get(GPIOB, GPIO12)) {
+    if (!gpio_get(GPIOB, GPIO12)
+#if VXE_ENABLED
+        && !usb_direct
+#endif
+    ) {
         // Set the pull up and double check that it's not just floating
         gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLUP, GPIO12);
         delay(30);
