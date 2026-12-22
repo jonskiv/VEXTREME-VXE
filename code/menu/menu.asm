@@ -228,8 +228,13 @@ m_rpcfn3               equ    m_rpcfn1+(rpcfndatend2-rpcfndat1)
   fcb                  "VEXTREME",$80       ; some game information ending with $80
   fcb                  $FC, $40, -$20, -$32 ;
   fcb                  "HW=11.22",$80       ; HW version info
+  IF                   VXE                  ; VXE firmware: "SW=V1.02.1" = upstream 1.02 plus VXE revision 1
+  fcb                  $FC, $40, -$30, -$3A ; two characters longer, so one character further left
+  fcb                  "SW=33.44.",'0'+VXE_SW_PATCH,$80 ; SW version info (VXE_SW_PATCH from vxe_config.mk)
+  ELSE                                      ;
   fcb                  $FC, $40, -$30, -$32 ;
   fcb                  "SW=33.44",$80       ; SW version info
+  ENDIF                                     ;
   fcb                  0                    ; end of game header
 
 ;***************************************************************************

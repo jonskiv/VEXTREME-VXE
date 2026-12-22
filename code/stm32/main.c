@@ -915,7 +915,11 @@ int main(void) {
 
     xprintf("\n");
     xprintf("[ VEXTREME booted ]\n");
+#if VXE_ENABLED
+    xprintf("  HW v%01d.%02d | SW v%01d.%02d.%d\n", sys_opt.hw_ver >> 8, sys_opt.hw_ver & 0xFF, sys_opt.sw_ver >> 8, sys_opt.sw_ver & 0xFF, VXE_SW_PATCH);
+#else
     xprintf("  HW v%01d.%02d | SW v%01d.%02d\n", sys_opt.hw_ver >> 8, sys_opt.hw_ver & 0xFF, sys_opt.sw_ver >> 8, sys_opt.sw_ver & 0xFF);
+#endif
     xprintf("  LED TYPE: ");
     // HW version < 0.40
     if (sys_opt.hw_ver < 0x0028) {
