@@ -1502,6 +1502,9 @@ stars_speed_table
 ;***************************************************************************
 ; Test menu list data. This gets overwritten by the firmware running in the
 ; STM with actual cartridge data.
+  IF                   VXE                  ; SETTINGS > LED > USB DIRECT: the first reserved byte of the
+m_usb_direct           equ    MENU_MEM_ADDR+270 ; firmware's SettingsRecord (settings.h), 0 = N, 1 = Y
+  ENDIF                                     ;
   org                  MENU_MEM_ADDR
   IF                   !SETTINGS_IN_RAM
 m_max_lines

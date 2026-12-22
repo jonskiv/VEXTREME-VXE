@@ -62,6 +62,11 @@ two more 128 KB sectors after those, and the kernel extends the game slot into t
 revision 1 (`VXE_SW_PATCH` in `code/stm32/vxe_config.mk`). The Vectrex title screen shows `SW=V1.02.1`, where the stock
 firmware shows `SW=V1.02`; the version number games read stays 1.02.
 
+The VXE firmware adds one setting, **SETTINGS > LED > USB DIRECT** (default N). With N the board behaves like the stock
+firmware: with the cart in a switched-off Vectrex it runs the LED display, and the card only mounts over USB with the cart
+pulled out. With Y the card mounts over USB with the cart left in the switched-off Vectrex. It is stored in a spare byte
+of `settings.bin`, so a settings file from the stock firmware reads N.
+
 |                     | `uf2` (default)                                                      | `dfu`                            |
 |---------------------|----------------------------------------------------------------------|----------------------------------|
 | Bootloader          | VEXTREME 1.0 UF2 bootloader in sector 0                              | none (flash with `dfu-util`)     |

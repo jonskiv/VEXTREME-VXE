@@ -35,6 +35,13 @@ typedef struct
     uint8_t reserved[1024 - (_MAX_LFN+1) - 14];
 } __attribute__((packed))SettingsRecord;
 static_assert(sizeof(SettingsRecord)==1024, "SettingsRecord should be 1024 bytes, check the reserved field.");
+#if VXE_ENABLED
+#include <stddef.h>
+// VXE: SETTINGS > LED > USB DIRECT (0 = N, the stock behaviour; 1 = Y) is kept in the first reserved byte, so a
+// settings.bin written by the stock firmware reads N. The menu writes it at MENU_MEM_ADDR + 270 (code/menu/menu.asm).
+#define SETTINGS_USB_DIRECT_OFFSET 270
+static_assert(offsetof(SettingsRecord, reserved) == SETTINGS_USB_DIRECT_OFFSET, "USB DIRECT must be the first reserved byte");
+#endif
 
 // Prototypes
 bool settingsFileExists(void);
