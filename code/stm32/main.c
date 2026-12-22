@@ -628,7 +628,16 @@ void ledsOff() {
     ledsUpdate();
 }
 
+#if VXE_ENABLED
+void flashDoWriteback(void);   // flash.c (flash.h is not included here: the name clashes with libopencm3's)
+#endif
 void resetIntoBootloader() {
+#if VXE_ENABLED
+    // The card is SPI flash behind a 4 KB RAM write-back cache (flash.c), and nothing flushes it on a reset. Callers that
+    // have just changed the card - f_unlink("/VEXTREME.uf2") before the UF2 update - would lose that last block, leaving
+    // the FAT and the directory out of step, so that later copies overwrite other files. Write it back first.
+    flashDoWriteback();
+#endif
     // Make sure the RAM routine that displays help message stays put until we reset
     // This removes the copyright bytes that the RAM routine is looking for
     menuData[0x0] = 0x01;
