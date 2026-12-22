@@ -65,7 +65,22 @@ void     vxe_doLedOn(int on)               { K->k_doLedOn(on); }
 void     vxe_ledsClear(void)               { K->k_ledsClear(); }
 void     vxe_ledsUpdate(void)              { K->k_ledsUpdate(); }
 void     vxe_rainbowStep(uint8_t step)     { K->k_rainbowStep(step); }
-uint32_t vxe_millis(void)                  { return K->k_millis(); }
+/* The kernel's millis() is the 32-bit DWT cycle counter divided by 120,000 (delay.c, 120 MHz), so it counts 0..35,791 and
+ * then returns to 0 every 35.8 s, not at 2^32. A payload timer of the form `millis() - t0` that spans that step reads about
+ * 4.29e9, so an uncapped "has N ms passed" test fires at once (a startup song or intro timed this way ended after a few notes
+ * on roughly one launch in four). This wrapper removes the step on the payload side, so the kernel does not change: when a
+ * reading is lower than the previous one, and the previous one is within the kernel's 0..35,791 range, the period is added.
+ * The result never decreases and loses about 0.39 ms per wrap. A kernel whose millis() already counts past 35,791 never
+ * triggers it. The wrapper must be called at least once every 35.8 s; games call it every frame. */
+#define VXE_KMILLIS_MAX  (0xFFFFFFFFu / 120000u)   /* 35,791: the last value the kernel's millis() reaches before it wraps */
+uint32_t vxe_millis(void)
+{
+    static uint32_t last, base;
+    const uint32_t now = K->k_millis();
+    if (now < last && last <= VXE_KMILLIS_MAX) base += VXE_KMILLIS_MAX;
+    last = now;
+    return base + now;
+}
 uint32_t vxe_dwt_read_cycle_counter(void)  { return K->k_dwt_read_cycle_counter(); }
 
 void vxe_xprintf(const char *fmt, ...)
