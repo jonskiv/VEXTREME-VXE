@@ -648,7 +648,13 @@ static void scsi_command(usbd_mass_storage *ms,
         break;
     }
 
-    if (trans->cbw.cbw.CBWCB[0] == SCSI_START_STOP_UNIT) {
+    if (trans->cbw.cbw.CBWCB[0] == SCSI_START_STOP_UNIT
+#if VXE_ENABLED
+        /* Byte 4: power condition in bits 7-4, LOEJ bit 1, START bit 0. Only a plain stop or eject (no power
+         * condition, START clear) means the host is done with the card; a start or a power-management form is not. */
+        && (trans->cbw.cbw.CBWCB[4] & 0xF1) == 0
+#endif
+    ) {
         sys_opt.usb_dev = USB_DEV_EJECT; // EXIT USB MODE, WE GOT EJECTED!
     }
 }
@@ -679,6 +685,18 @@ static void msc_data_rx_cb(usbd_device *usbd_dev, uint8_t ep)
         trans->cbw_cnt += len;
 
         if (sizeof(struct usb_msc_cbw) == trans->cbw_cnt) {
+#if VXE_ENABLED
+            /* A command block always starts with the "USBC" signature. Anything else means the host and the card
+             * are out of step, and the 31 bytes are file data: acting on them could write that data anywhere or
+             * look like an eject. Never execute it. Stall both pipes, as the Bulk-Only spec asks; the host then
+             * does a reset recovery (msc_control_request) and resends. */
+            if (trans->cbw.cbw.dCBWSignature != CBW_SIGNATURE) {
+                trans->cbw_cnt = 0;
+                usbd_ep_stall_set(usbd_dev, ms->ep_in, 1);
+                usbd_ep_stall_set(usbd_dev, ep, 1);
+                return;
+            }
+#endif
             scsi_command(ms, trans, EVENT_CBW_VALID);
             if (trans->byte_count < trans->bytes_to_read) {
                 /* We must wait until there is something to
@@ -851,6 +869,24 @@ static void msc_data_tx_cb(usbd_device *usbd_dev, uint8_t ep)
     }
 }
 
+#if VXE_ENABLED
+/* Forget any half-done command, so the next packet from the host is read as a new command block. */
+static void msc_trans_reset(usbd_mass_storage *ms)
+{
+    struct usb_msc_trans *trans = &ms->trans;
+
+    trans->lba_start = 0xffffffff;
+    trans->block_count = 0;
+    trans->current_block = 0;
+    trans->cbw_cnt = 0;
+    trans->bytes_to_read = 0;
+    trans->bytes_to_write = 0;
+    trans->byte_count = 0;
+    trans->csw_valid = false;
+    trans->csw_sent = 0;
+}
+#endif
+
 /** @brief Handle various control requests related to the msc storage
  *     interface.
  */
@@ -864,6 +900,9 @@ static enum usbd_request_return_codes msc_control_request(usbd_device *usbd_dev,
     switch (req->bRequest) {
     case USB_MSC_REQ_BULK_ONLY_RESET:
         /* Do any special reset code here. */
+#if VXE_ENABLED
+        msc_trans_reset(&_mass_storage);
+#endif
         return USBD_REQ_HANDLED;
     case USB_MSC_REQ_GET_MAX_LUN:
         /* Return the number of LUNs.  We use 0. */
@@ -883,6 +922,9 @@ static void msc_set_config(usbd_device *usbd_dev, uint16_t wValue)
     usbd_mass_storage *ms = &_mass_storage;
 
     (void)wValue;
+#if VXE_ENABLED
+    msc_trans_reset(ms);
+#endif
 
     usbd_ep_setup(usbd_dev, ms->ep_in, USB_ENDPOINT_ATTR_BULK,
               ms->ep_in_size, msc_data_tx_cb);
