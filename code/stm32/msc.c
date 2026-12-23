@@ -108,6 +108,26 @@ static const char *usb_strings[] = {
     "0000",
 };
 
+#if VXE_ENABLED && (HW_VER == 3)
+/* Vectrex power-on while the card is mounted, on v0.3 boards.
+ * v1.0 boards read Vectrex power on PA10 and disconnect at once (below). v0.3 boards have no such pin, but /HALT (PB12)
+ * does the job: a switched-off Vectrex holds it low and it goes high at power-on (main.c reads it the same way at boot).
+ * Disconnecting at once could cut off writes the computer has not sent yet, so here the card stays mounted until the
+ * computer ejects it, or has sent nothing for VXE_HOST_QUIET_TICKS ticks of 20 ms. D3 blinks while it waits.
+ * Time is counted in ticks rather than with millis(), which wraps every 35.8 s. */
+#define VXE_HOST_QUIET_TICKS 1500u      /* 30 s */
+#define VXE_BLINK_TICKS      12u        /* D3 toggles about every 250 ms */
+static bool vxeHostWrote;
+static int vxeWriteBlk(uint32_t lba, const uint8_t *copy_from)
+{
+    vxeHostWrote = true;
+    return flashWriteBlk(lba, copy_from);
+}
+#define MSC_WRITE_BLK vxeWriteBlk
+#else
+#define MSC_WRITE_BLK flashWriteBlk
+#endif
+
 static usbd_device *msc_dev;
 /* Buffer to be used for control requests. */
 static uint8_t usbd_control_buffer[128];
@@ -131,7 +151,7 @@ int ramdiskmain(int blocking) {
         // OTG_FS_GCCFG &= ~OTG_GCCFG_VBUSBSEN;
         // OTG_FS_GCCFG |= OTG_GCCFG_NOVBUSSENS;
         usb_msc_init(msc_dev, 0x82, 64, 0x01, 64, "GPL3", "VEXTREME",
-                "0", (16*1024*2)-16, flashReadBlk, flashWriteBlk);
+                "0", (16*1024*2)-16, flashReadBlk, MSC_WRITE_BLK);
     }
 
     if (blocking == RAMDISK_NON_BLOCKING) {
@@ -160,6 +180,18 @@ int ramdiskmain(int blocking) {
 #if (HW_VER >= 4)
     bool vectrexOffOnEntry = !gpio_get(GPIOA, GPIO10);
 #endif
+#if VXE_ENABLED && (HW_VER == 3)
+    bool v03OffOnEntry = false;
+    bool v03PoweredOn = false;
+    uint32_t v03QuietTicks = 0;
+    uint32_t v03BlinkTicks = 0;
+    if (blocking == RAMDISK_BLOCKING) {
+        gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLUP, GPIO12); // a cart outside a Vectrex reads high, not floating
+        delay(30);
+        v03OffOnEntry = !gpio_get(GPIOB, GPIO12);
+        vxeHostWrote = false;
+    }
+#endif
     while (!exit) {
         usbd_poll(msc_dev);
         if (millis() - lastFlashTick >= 20UL) {
@@ -178,6 +210,40 @@ int ramdiskmain(int blocking) {
                     xprintf("Vectrex Powered on - Disconnecting USB\n");
                     usbd_disconnect(msc_dev, 1); // Disconnect USB
                     exit = true;
+                }
+            }
+#endif
+#if VXE_ENABLED && (HW_VER == 3)
+            if (v03OffOnEntry) {
+                if (vxeHostWrote) {
+                    vxeHostWrote = false;
+                    v03QuietTicks = 0;
+                } else if (v03QuietTicks < VXE_HOST_QUIET_TICKS) {
+                    v03QuietTicks++;
+                }
+                if (!v03PoweredOn && gpio_get(GPIOB, GPIO12)) {
+                    delay(50); // crude debounce, as above
+                    if (gpio_get(GPIOB, GPIO12)) {
+                        xprintf("Vectrex Powered on - waiting for eject, or 30 s with no writes\n");
+                        flashDoWriteback(); // nothing of ours left in RAM from here on
+                        v03PoweredOn = true;
+                        v03BlinkTicks = 0;
+                    }
+                } else if (v03PoweredOn && !gpio_get(GPIOB, GPIO12)) {
+                    v03PoweredOn = false; // switched off again: stay a USB disk
+                    gpio_clear(GPIOB, GPIO0);
+                }
+                if (v03PoweredOn) {
+                    if (++v03BlinkTicks >= VXE_BLINK_TICKS) {
+                        v03BlinkTicks = 0;
+                        gpio_toggle(GPIOB, GPIO0);
+                    }
+                    if (v03QuietTicks >= VXE_HOST_QUIET_TICKS) {
+                        flashDoWriteback();
+                        xprintf("No writes for 30 s - Disconnecting USB\n");
+                        usbd_disconnect(msc_dev, 1); // Disconnect USB
+                        exit = true;
+                    }
                 }
             }
 #endif
@@ -219,6 +285,13 @@ int ramdiskmain(int blocking) {
         }
     }
 
+#if VXE_ENABLED && (HW_VER == 3)
+    if (blocking == RAMDISK_BLOCKING) {
+        flashDoWriteback();
+        gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_NONE, GPIO12); // as before entry
+        gpio_clear(GPIOB, GPIO0);
+    }
+#endif
     lastUsbDev = sys_opt.usb_dev;
     return 0;
 }
